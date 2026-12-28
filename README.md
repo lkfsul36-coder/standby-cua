@@ -37,6 +37,19 @@ install-autostart.bat
 :: 5. Agent calls session_request -> popup on your screen -> you click Yes (or approve in chat)
 ```
 
+## Remote access: Quick vs Named (stable) tunnel
+
+Run `setup-tunnel.bat`:
+
+| | Quick Tunnel | Named Tunnel + Access (stable, recommended) |
+|---|---|---|
+| URL | `https://*.trycloudflare.com`, changes every run | `https://cua.your-domain.com`, permanent |
+| Account/domain | none | free Cloudflare account + your domain on Cloudflare DNS |
+| Auth | CUA token + approval popup | Cloudflare Access (your email + agent service token) **plus** CUA token + approval popup |
+| Autostart | no | yes, logon standby task |
+
+Named setup (script prints the same guide): Zero Trust → Networks → Tunnels → Create → copy tunnel token into local `token.txt` (gitignored, never share/commit) → Public Hostname `cua.your-domain.com` → `http://127.0.0.1:18766` → Access self-hosted app: Allow your email + **Service Auth** policy for an agent service token. Agent sends headers `CF-Access-Client-Id`, `CF-Access-Client-Secret`, `X-CUA-Token` to `https://cua.your-domain.com/mcp`. Then `setup-tunnel.ps1 -Mode InstallAutostart` for logon standby and `-Mode Health -Hostname cua.your-domain.com` to verify (public 302/401 = Access protecting it). Rotate tunnel/service tokens in the dashboard if leaked.
+
 Remote access, one click: run `setup-tunnel.bat` → **Quick Tunnel** gives an instant `https://*.trycloudflare.com` URL (no account/domain; ephemeral), or **Named tunnel** walks you through your own hostname + Cloudflare Access for daily use. Token + approval popup still gate every session. **Never expose the port directly.**
 
 Tray status: run `tray-cua.ps1` — grey offline, red locked, green approved; right-click to revoke instantly or open the audit log.
