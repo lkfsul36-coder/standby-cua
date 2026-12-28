@@ -1,0 +1,13 @@
+name: CI
+on: [push, pull_request]
+jobs:
+  parse:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse PowerShell scripts
+        shell: pwsh
+        run: ./tests/Test-Syntax.ps1
+      - name: Protocol mock test
+        shell: pwsh
+        run: ./tests/Test-Protocol.ps1
