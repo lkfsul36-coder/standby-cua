@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- standby-cua WiX v4 MSI: per-user, no admin.
+     Build (Windows): dotnet tool install --global wix
+                      wix build installer\Product.wxs -o installer\standby-cua.msi
+     Silent: msiexec /i standby-cua.msi /qn CUATOKEN=<token> TUNNELTOKEN=<token>
+     Tokens are written only on the target PC, never embedded in the MSI. -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="standby-cua" Manufacturer="Ethanforyou" Version="1.1.0.0"
+           UpgradeCode="8F4B2C1A-7D3E-4A5B-9C6D-1E2F3A4B5C6D" Scope="perUser">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of standby-cua is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Property Id="CUATOKEN" Secure="yes" />
+    <Property Id="TUNNELTOKEN" Secure="yes" />
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="INSTALLFOLDER" Name="standby-cua" />
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="AppMenuFolder" Name="standby-cua" />
+    </StandardDirectory>
+    <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
+      <Component><File Source="..\cua-server.ps1" /></Component>
+      <Component><File Source="..\approve-popup-cua.ps1" /></Component>
+      <Component><File Source="..\approve-admin-popup.ps1" /></Component>
+      <Component><File Source="..\run-cua.bat" /></Component>
+      <Component><File Source="..\stop-cua.bat" /></Component>
+      <Component><File Source="..\open-log.bat" /></Component>
+      <Component><File Source="..\install-autostart.bat" /></Component>
+      <Component><File Source="..\start-tunnel.example.bat" Name="start-tunnel.bat" /></Component>
+      <Component><File Source="..\README.md" /></Component>
+      <Component><File Source="..\LICENSE" /></Component>
+      <Component><File Source="..\SECURITY.md" /></Component>
+      <Component>
+        <RegistryValue Root="HKCU" Key="Software\standby-cua" Name="InstallDir"
+                       Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+    <ComponentGroup Id="Shortcuts" Directory="AppMenuFolder">
+      <Component>
+        <Shortcut Id="StartShortcut" Name="Start standby-cua" Target="[INSTALLFOLDER]run-cua.bat" />
+        <Shortcut Id="StopShortcut" Name="Stop standby-cua" Target="[INSTALLFOLDER]stop-cua.bat" />
+        <Shortcut Id="LogShortcut" Name="Open audit log" Target="[INSTALLFOLDER]open-log.bat" />
+        <RemoveFolder Id="RemoveAppMenu" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\standby-cua" Name="Shortcuts"
+                       Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+    <!-- Post-install: token env, tunnel token file, ONLOGON standby tasks.
+         Runs as the installing user (per-user package, no elevation). -->
+    <CustomAction Id="SetToken" Directory="INSTALLFOLDER" Execute="deferred" Impersonate="yes"
+                  ExeCommand="cmd.exe /c setx CUA_TOKEN &quot;[CUATOKEN]&quot;"
+                  Return="ignore" />
+    <CustomAction Id="WriteTunnelToken" Directory="INSTALLFOLDER" Execute="deferred" Impersonate="yes"
+                  ExeCommand="cmd.exe /c echo [TUNNELTOKEN]&gt; token.txt"
+                  Return="ignore" />
+    <CustomAction Id="CreateTask" Directory="INSTALLFOLDER" Execute="deferred" Impersonate="yes"
+                  ExeCommand="schtasks /Create /F /TN standby-cua /SC ONLOGON /TR &quot;cmd.exe /c start /min \&quot;\&quot; \&quot;[INSTALLFOLDER]run-cua.bat\&quot;&quot;"
+                  Return="ignore" />
+    <CustomAction Id="CreateTunnelTask" Directory="INSTALLFOLDER" Execute="deferred" Impersonate="yes"
+                  ExeCommand="schtasks /Create /F /TN standby-cua-tunnel /SC ONLOGON /TR &quot;\&quot;[INSTALLFOLDER]start-tunnel.bat\&quot;&quot;"
+                  Return="ignore" />
+    <CustomAction Id="DeleteTasks" Directory="INSTALLFOLDER" Execute="deferred" Impersonate="yes"
+                  ExeCommand="cmd.exe /c schtasks /Delete /F /TN standby-cua &amp; schtasks /Delete /F /TN standby-cua-tunnel"
+                  Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="SetToken" After="InstallFiles" Condition="CUATOKEN AND NOT Installed" />
+      <Custom Action="WriteTunnelToken" After="SetToken" Condition="TUNNELTOKEN AND NOT Installed" />
+      <Custom Action="CreateTask" After="WriteTunnelToken" Condition="NOT Installed" />
+      <Custom Action="CreateTunnelTask" After="CreateTask" Condition="TUNNELTOKEN AND NOT Installed" />
+      <Custom Action="DeleteTasks" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot;" />
+    </InstallExecuteSequence>
+    <Feature Id="Main" Title="standby-cua" Level="1">
+      <ComponentGroupRef Id="AppFiles" />
+      <ComponentGroupRef Id="Shortcuts" />
+    </Feature>
+  </Package>
+</Wix>
