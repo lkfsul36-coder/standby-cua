@@ -12,7 +12,7 @@ jobs:
       - name: Install NSIS + WiX
         run: |
           choco install nsis -y --no-progress
-          dotnet tool install --global wix
+          dotnet tool install --global wix --version 4.0.5
       - name: Build EXE (NSIS)
         run: '& "C:\Program Files (x86)\NSIS\makensis.exe" installer\standby-cua.nsi'
       - name: Build MSI (WiX)
