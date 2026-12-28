@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Approval via Windows notification + tray icon + sound (session and admin): click to review, default No preserved (ignore/timeout = No), tray menu opens status GUI or dismisses.
+- Status GUI (`gui-cua.ps1` / `open-gui.bat`): WARP-style card, big Offline/Locked/Approved status, tunnel mode, approval countdown, request/revoke/log/tunnel buttons, light/dark. Tray left-click opens it. No token read or shown.
 - One-click tunnel setup (`setup-tunnel.bat`): Cloudflare Quick Tunnel (instant URL, no account) or named tunnel + Access guide.
 - Tray icon (`tray-cua.ps1`): offline/locked/approved status, one-click revoke, audit log shortcut.
 - README: named-competitor comparison table, FAQ/troubleshooting; demo storyboard and launch drafts in `docs/`.

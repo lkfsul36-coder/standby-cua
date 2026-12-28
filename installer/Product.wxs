@@ -28,6 +28,8 @@
       <Component><File Source="..\setup-tunnel.ps1" /></Component>
       <Component><File Source="..\setup-tunnel.bat" /></Component>
       <Component><File Source="..\tray-cua.ps1" /></Component>
+      <Component><File Source="..\gui-cua.ps1" /></Component>
+      <Component><File Source="..\open-gui.bat" /></Component>
       <Component><File Source="..\README.md" /></Component>
       <Component><File Source="..\LICENSE" /></Component>
       <Component><File Source="..\SECURITY.md" /></Component>
@@ -39,6 +41,7 @@
     <ComponentGroup Id="Shortcuts" Directory="AppMenuFolder">
       <Component>
         <Shortcut Id="StartShortcut" Name="Start standby-cua" Target="[INSTALLFOLDER]run-cua.bat" />
+        <Shortcut Id="GuiShortcut" Name="standby-cua status" Target="[INSTALLFOLDER]open-gui.bat" />
         <Shortcut Id="StopShortcut" Name="Stop standby-cua" Target="[INSTALLFOLDER]stop-cua.bat" />
         <Shortcut Id="LogShortcut" Name="Open audit log" Target="[INSTALLFOLDER]open-log.bat" />
         <RemoveFolder Id="RemoveAppMenu" On="uninstall" />

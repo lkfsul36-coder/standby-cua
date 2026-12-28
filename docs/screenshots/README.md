@@ -9,6 +9,7 @@ After the owner installs standby-cua and approves a session, capture:
 4. `audit-log.png` — cua-audit.log excerpt (redact personal paths/commands)
 5. `demo.gif` — 20s storyboard in [`../demo-storyboard.md`](../demo-storyboard.md)
 6. `tray-states.png` — tray icon grey/red/green
+7. `gui-status.png` — status GUI card (locked + approved, light + dark)
 
 Before committing: redact tokens, usernames, personal file names, and chat content.
 Then uncomment the image line in the main README Demo section.

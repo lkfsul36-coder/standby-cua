@@ -2,7 +2,7 @@
 
 ### Your agent is on standby. Your PC stays locked until you say yes.
 
-**Standby computer-use MCP for Windows** — an AI agent can connect any time, but sees and controls nothing until you approve on your screen (popup, default **No**) or in chat. Full non-admin access after approval; administrator rights are per-target, one-time, and still go through UAC.
+**Standby computer-use MCP for Windows** — an AI agent can connect any time, but sees and controls nothing until you approve on your screen (Windows notification + tray icon with sound; click to review, default **No**) or in chat. Full non-admin access after approval; administrator rights are per-target, one-time, and still go through UAC.
 
 [![CI](https://github.com/lkfsul36-coder/standby-cua/actions/workflows/ci.yml/badge.svg)](https://github.com/lkfsul36-coder/standby-cua/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -18,7 +18,7 @@ Most computer-use projects put the agent **on** your PC with its own model, or g
 |---|---|---|---|
 | Where the agent runs | Anywhere (your agent connects in) | On your PC (own VLM) | On your PC |
 | Standby / autostart | ✅ logon standby, watchdog | ❌ launch per task | ❌ launch per task |
-| Owner approval per session | ✅ popup default No / chat, 2h expiry | ❌ | ❌ |
+| Owner approval per session | ✅ notification + tray, click to review, default No / chat, 2h expiry | ❌ | ❌ |
 | Admin rights | ✅ per-target one-time grant + UAC | OS-level | OS-level |
 | Shell / files / processes | ✅ non-admin, audited | GUI only | GUI + APIs |
 | Install | PowerShell 5.1 native, no Node/Python | App + model/API | Python env |
@@ -53,6 +53,12 @@ Named setup (script prints the same guide): Zero Trust → Networks → Tunnels 
 Remote access, one click: run `setup-tunnel.bat` → **Quick Tunnel** gives an instant `https://*.trycloudflare.com` URL (no account/domain; ephemeral), or **Named tunnel** walks you through your own hostname + Cloudflare Access for daily use. Token + approval popup still gate every session. **Never expose the port directly.**
 
 Tray status: run `tray-cua.ps1` — grey offline, red locked, green approved; right-click to revoke instantly or open the audit log.
+
+Approval notification: a request plays a sound and shows a Windows notification plus a small tray icon — click either to open the approval dialog (Enter/Esc/ignore/timeout = No). Right-click the tray icon for Open status GUI / Dismiss (No). Admin requests notify the same way and still show the exact target + reason.
+
+Status GUI: run `open-gui.bat` (or left-click the tray icon) — a clean WARP-style card with one big status (Offline / Locked standby / Approved), tunnel mode, approval countdown, and Request approval / Revoke / Audit log / Setup tunnel buttons. Follows your Windows light/dark theme (toggle in the corner), auto-refreshes `/health` every 2s, and never reads or shows any token.
+
+<!-- After capture: ![Status GUI](docs/screenshots/gui-status.png) -->
 
 ## Use it from your agent
 

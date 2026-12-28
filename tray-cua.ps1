@@ -28,6 +28,16 @@ $notify.Text = 'standby-cua: starting...'
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
 $statusItem = $menu.Items.Add('standby-cua')
 $statusItem.Enabled = $false
+$guiItem = $menu.Items.Add('Open status GUI')
+$guiItem.Add_Click({
+  Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File',(Join-Path $PSScriptRoot 'gui-cua.ps1')
+})
+$notify.Add_MouseClick({
+  param($sender, $e)
+  if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Left) {
+    Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File',(Join-Path $PSScriptRoot 'gui-cua.ps1')
+  }
+})
 $revokeItem = $menu.Items.Add('Revoke approval (lock now)')
 $revokeItem.Add_Click({
   Remove-Item $approveFile -Force -ErrorAction SilentlyContinue
