@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- standby-cua WiX v4 MSI: per-user, no admin.
-     Build (Windows): dotnet tool install --global wix
+     Build (Windows): dotnet tool install --global wix --version 4.0.5
                       wix build installer\Product.wxs -o installer\standby-cua.msi
      Silent: msiexec /i standby-cua.msi /qn CUATOKEN=<token> TUNNELTOKEN=<token>
      Tokens are written only on the target PC, never embedded in the MSI. -->
@@ -26,6 +26,9 @@
       <Component><File Source="..\open-log.bat" /></Component>
       <Component><File Source="..\install-autostart.bat" /></Component>
       <Component><File Source="..\start-tunnel.example.bat" Name="start-tunnel.bat" /></Component>
+      <Component><File Source="..\setup-tunnel.ps1" /></Component>
+      <Component><File Source="..\setup-tunnel.bat" /></Component>
+      <Component><File Source="..\tray-cua.ps1" /></Component>
       <Component><File Source="..\README.md" /></Component>
       <Component><File Source="..\LICENSE" /></Component>
       <Component><File Source="..\SECURITY.md" /></Component>
