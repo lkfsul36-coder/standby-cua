@@ -1,0 +1,12 @@
+token.txt
+approved*.txt
+admin-pending.json
+admin-grant.json
+cua-audit.log
+cua-audit.log.1
+*.log
+cloudflared.exe
+.env
+
+installer/*.exe
+installer/*.msi
