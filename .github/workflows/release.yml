@@ -16,7 +16,8 @@ jobs:
       - name: Build EXE (NSIS)
         run: '& "C:\Program Files (x86)\NSIS\makensis.exe" installer\standby-cua.nsi'
       - name: Build MSI (WiX)
-        run: wix build installer\Product.wxs -o installer\standby-cua.msi
+        working-directory: installer
+        run: wix build Product.wxs -o standby-cua.msi
       - name: Checksums
         run: |
           Get-FileHash installer\standby-cua-setup.exe, installer\standby-cua.msi -Algorithm SHA256 |
