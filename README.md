@@ -54,6 +54,13 @@ Remote access, one click: run `setup-tunnel.bat` → **Quick Tunnel** gives an i
 
 Tray status: run `tray-cua.ps1` — grey offline, red locked, green approved; right-click to revoke instantly or open the audit log.
 
+## Use it from your agent
+
+Muse, Claude Code, Cursor, Windsurf, Cline, Roo Code, Codex, Gemini CLI,
+OpenHands and generic MCP clients can all connect — per-agent config
+snippets and a copy-paste approval-rules prompt:
+[docs/AGENT-PROMPTS.md](docs/AGENT-PROMPTS.md)
+
 ## No public IP? That's the point.
 
 Most people can't port-forward: CGNAT, dorm/school networks, no inbound IP. standby-cua is designed for an **outbound-only Cloudflare Tunnel** — your PC dials out, nothing listens on the internet, and Cloudflare Access decides who reaches the MCP endpoint (you + your agent's service token). No inbound ports, no public IP, no router config.
