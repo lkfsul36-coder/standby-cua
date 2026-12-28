@@ -56,7 +56,7 @@ Tray status: run `tray-cua.ps1` — grey offline, red locked, green approved; ri
 
 Approval notification: a request plays a sound and shows a Windows notification plus a small tray icon — click either to open the approval dialog (Enter/Esc/ignore/timeout = No). Right-click the tray icon for Open status GUI / Dismiss (No). Admin requests notify the same way and still show the exact target + reason.
 
-Status GUI: run `open-gui.bat` (or left-click the tray icon) — a clean WARP-style card with one big status (Offline / Locked standby / Approved), tunnel mode, approval countdown, and Request approval / Revoke / Audit log / Setup tunnel buttons. Follows your Windows light/dark theme (toggle in the corner), auto-refreshes `/health` every 2s, and never reads or shows any token.
+Status GUI: run `open-gui.bat` (or left-click the tray icon) — a clean WARP-style card with one big status (Offline / Locked standby / Approved), tunnel mode, approval countdown, and Request approval / Revoke / Audit log / Setup tunnel buttons. Black-and-white theme that follows your Windows light/dark setting (toggle in the corner); only the status dot is coloured, auto-refreshes `/health` every 2s, and never reads or shows any token.
 
 <!-- After capture: ![Status GUI](docs/screenshots/gui-status.png) -->
 

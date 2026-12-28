@@ -22,11 +22,12 @@ function Test-LightTheme {
 }
 $script:dark = -not (Test-LightTheme)
 
+# Black-and-white theme: pure monochrome surfaces, follows Windows light/dark,
+# toggle in the corner. Only the status dot keeps colour (green/red/grey).
 $palettes = @{
-  light = @{ bg='#F5F6F8'; card='#FFFFFF'; text='#1B1F24'; sub='#6B7280'; line='#E5E7EB'; btn='#F3F4F6'; btnText='#1B1F24' }
-  dark  = @{ bg='#111318'; card='#1C1F26'; text='#F3F4F6'; sub='#9CA3AF'; line='#2A2E38'; btn='#262A33'; btnText='#F3F4F6' }
+  light = @{ bg='#F2F2F2'; card='#FFFFFF'; text='#000000'; sub='#666666'; line='#E0E0E0'; btn='#F0F0F0'; btnText='#000000'; primary='#000000'; primaryText='#FFFFFF' }
+  dark  = @{ bg='#000000'; card='#111111'; text='#FFFFFF'; sub='#AAAAAA'; line='#2A2A2A'; btn='#1F1F1F'; btnText='#FFFFFF'; primary='#FFFFFF'; primaryText='#000000' }
 }
-$accent = [System.Drawing.ColorTranslator]::FromHtml('#F6821F')  # warm orange, WARP-like
 $green  = [System.Drawing.ColorTranslator]::FromHtml('#22C55E')
 $red    = [System.Drawing.ColorTranslator]::FromHtml('#EF4444')
 $grey   = [System.Drawing.ColorTranslator]::FromHtml('#9CA3AF')
@@ -169,7 +170,7 @@ function Apply-Theme {
     $rows[$key].v.ForeColor = C $pal.text; $rows[$key].v.BackColor = C $pal.card
   }
   foreach ($b in $allBtns) {
-    if ($b.Tag -eq $true) { $b.BackColor = $accent; $b.ForeColor = [System.Drawing.Color]::White }
+    if ($b.Tag -eq $true) { $b.BackColor = C $pal.primary; $b.ForeColor = C $pal.primaryText }
     else { $b.BackColor = C $pal.btn; $b.ForeColor = C $pal.btnText }
   }
   $themeBtn.Text = if ($script:dark) { 'Light' } else { 'Dark' }
