@@ -1,0 +1,40 @@
+name: Release installers
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install NSIS + WiX
+        run: |
+          choco install nsis -y --no-progress
+          dotnet tool install --global wix
+      - name: Build EXE (NSIS)
+        run: '& "C:\Program Files (x86)\NSIS\makensis.exe" installer\standby-cua.nsi'
+      - name: Build MSI (WiX)
+        run: wix build installer\Product.wxs -o installer\standby-cua.msi
+      - name: Checksums
+        run: |
+          Get-FileHash installer\standby-cua-setup.exe, installer\standby-cua.msi -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } |
+            Out-File installer\SHA256SUMS.txt -Encoding ascii
+          Get-Content installer\SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: standby-cua-installers
+          path: |
+            installer/standby-cua-setup.exe
+            installer/standby-cua.msi
+            installer/SHA256SUMS.txt
+      - name: Attach to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            installer/standby-cua-setup.exe
+            installer/standby-cua.msi
+            installer/SHA256SUMS.txt
