@@ -41,6 +41,13 @@ $notify.Add_MouseClick({
 $revokeItem = $menu.Items.Add('Revoke approval (lock now)')
 $revokeItem.Add_Click({
   Remove-Item $approveFile -Force -ErrorAction SilentlyContinue
+  $agentsFile = Join-Path $PSScriptRoot 'agents.json'
+  if (Test-Path $agentsFile) {
+    $agents = @(Get-Content $agentsFile -Raw | ConvertFrom-Json)
+    foreach ($ag in $agents) { $ag.approvalMode='none'; $ag.approvedUntil=$null }
+    ($agents | ConvertTo-Json -Depth 8) | Set-Content $agentsFile -Encoding utf8
+  }
+  '[]' | Set-Content (Join-Path $PSScriptRoot 'queue.json') -Encoding utf8
   $notify.ShowBalloonTip(2000, 'standby-cua', 'Locked. Agent can no longer see or control this PC.', 'Info')
 })
 $logItem = $menu.Items.Add('Open audit log')

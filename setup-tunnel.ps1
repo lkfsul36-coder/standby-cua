@@ -5,7 +5,7 @@
 #   Named - real Cloudflare Tunnel on your own hostname + Cloudflare Access:
 #           stable URL for daily/stable users, autostart at logon.
 # Security: tunnel token lives ONLY in token.txt beside this script
-# (gitignored). Never commit/share it. CUA token + owner approval popup
+# (gitignored, pasted in GUI wizard, never in installer). Never commit/share it. Per-agent pairing token + owner approval popup
 # still gate every session. Never expose port 18766 directly.
 param(
   [ValidateSet('Quick','Named','Menu','Health','InstallAutostart','RemoveAutostart')]
@@ -54,8 +54,8 @@ function Start-Quick {
   Write-Host ""
   Write-Host "Quick Tunnel -> http://127.0.0.1:$Port"
   Write-Host 'Copy the https://*.trycloudflare.com URL below into your agent.'
-  Write-Host 'Agent headers: X-CUA-Token: <your token>'
-  Write-Host 'Reminder: agent still needs your token AND approval popup Yes.'
+  Write-Host 'Agent: pair first in GUI (Add agent, 6-digit code), then header X-CUA-Token: <per-agent token>'
+  Write-Host 'Reminder: agent still needs pairing token AND approval popup Yes.'
   Write-Host 'URL is unstable and dies when this window closes. Ctrl+C to stop.'
   Write-Host 'For a stable URL use -Mode Named (own domain + Access).'
   Write-Host ''

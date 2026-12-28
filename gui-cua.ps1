@@ -1,261 +1,378 @@
-# standby-cua status GUI - clean card in the spirit of the newest WARP app:
-# one big status, one glance. Offline / Locked standby / Approved.
-# Auto-refreshes GET http://127.0.0.1:18766/health (no token needed, none shown).
-# Approval expiry is read from the local approved-until-cua.txt only.
-# Tunnel mode is inferred locally (cloudflared process / token.txt presence);
-# token contents are never read or displayed.
-# Run: powershell -NoProfile -ExecutionPolicy Bypass -File gui-cua.ps1
-param([int]$Port = 18766)
+# standby-cua GUI: status card + first-run wizard + pairing + settings.
+# No tokens at install: wizard here sets up pairing code + tunnel (Q42/Q43).
+# Language follows Windows UI culture EN/ZH (Q41). Black/white theme,
+# follows Windows light/dark with toggle. Token contents never displayed.
+param([int]$Port = 18766, [switch]$Wizard)
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
-
-$approveFile = Join-Path $PSScriptRoot 'approved-until-cua.txt'
-$logFile     = Join-Path $PSScriptRoot 'cua-audit.log'
-$tokenFile   = Join-Path $PSScriptRoot 'token.txt'
-
-# --- theme: follow Windows app theme, toggle in the corner ---
+$zh = [System.Globalization.CultureInfo]::CurrentUICulture.Name -like 'zh*'
+function L($en,$zht) { if ($zh) { return $zht } else { return $en } }
+$agentsFile = Join-Path $PSScriptRoot 'agents.json'
+$settingsFile = Join-Path $PSScriptRoot 'settings.json'
+$pairingFile = Join-Path $PSScriptRoot 'pairing.json'
+$queueFile = Join-Path $PSScriptRoot 'queue.json'
+$logFile = Join-Path $PSScriptRoot 'cua-audit.log'
+$tokenFile = Join-Path $PSScriptRoot 'token.txt'
+function Read-Json($path,$default) {
+  if (-not (Test-Path $path)) { return $default }
+  try { return (Get-Content $path -Raw | ConvertFrom-Json) } catch { return $default }
+}
+function Write-Json($path,$obj) { (ConvertTo-Json -InputObject $obj -Depth 8) | Set-Content $path -Encoding utf8 }
+function Get-Sha256Hex([string]$text) {
+  $sha=[System.Security.Cryptography.SHA256]::Create()
+  return ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($text)))).Replace('-','').ToLower()
+}
 function Test-LightTheme {
-  try {
-    $v = Get-ItemPropertyValue 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' 'AppsUseLightTheme' -ErrorAction Stop
-    return ($v -eq 1)
-  } catch { return $true }
+  try { return ((Get-ItemPropertyValue 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' 'AppsUseLightTheme' -ErrorAction Stop) -eq 1) }
+  catch { return $true }
 }
 $script:dark = -not (Test-LightTheme)
-
-# Black-and-white theme: pure monochrome surfaces, follows Windows light/dark,
-# toggle in the corner. Only the status dot keeps colour (green/red/grey).
 $palettes = @{
   light = @{ bg='#F2F2F2'; card='#FFFFFF'; text='#000000'; sub='#666666'; line='#E0E0E0'; btn='#F0F0F0'; btnText='#000000'; primary='#000000'; primaryText='#FFFFFF' }
   dark  = @{ bg='#000000'; card='#111111'; text='#FFFFFF'; sub='#AAAAAA'; line='#2A2A2A'; btn='#1F1F1F'; btnText='#FFFFFF'; primary='#FFFFFF'; primaryText='#000000' }
 }
-$green  = [System.Drawing.ColorTranslator]::FromHtml('#22C55E')
-$red    = [System.Drawing.ColorTranslator]::FromHtml('#EF4444')
-$grey   = [System.Drawing.ColorTranslator]::FromHtml('#9CA3AF')
-
 function C($hex) { return [System.Drawing.ColorTranslator]::FromHtml($hex) }
-function New-RoundedPath([System.Drawing.Rectangle]$r, [int]$radius) {
-  $p = New-Object System.Drawing.Drawing2D.GraphicsPath
-  $d = $radius * 2
-  $p.AddArc($r.X, $r.Y, $d, $d, 180, 90)
-  $p.AddArc($r.Right - $d, $r.Y, $d, $d, 270, 90)
-  $p.AddArc($r.Right - $d, $r.Bottom - $d, $d, $d, 0, 90)
-  $p.AddArc($r.X, $r.Bottom - $d, $d, $d, 90, 90)
-  $p.CloseFigure()
-  return $p
+function Pal { if ($script:dark) { return $palettes.dark } else { return $palettes.light } }
+function Style-Button($b,[bool]$primary) {
+  $pal = Pal
+  $b.FlatStyle='Flat'; $b.FlatAppearance.BorderSize=0; $b.Cursor='Hand'
+  $b.Font = New-Object System.Drawing.Font 'Segoe UI Semibold', 10
+  if ($primary) { $b.BackColor=C $pal.primary; $b.ForeColor=C $pal.primaryText }
+  else { $b.BackColor=C $pal.btn; $b.ForeColor=C $pal.btnText }
 }
 
-# --- form / card ---
+# ---------- pairing ----------
+function New-PairingCode {
+  $rng=[System.Security.Cryptography.RandomNumberGenerator]::Create()
+  $buf=New-Object byte[] 4; $rng.GetBytes($buf)
+  $code = '{0:000000}' -f ([BitConverter]::ToUInt32($buf,0) % 1000000)
+  $salt = [guid]::NewGuid().ToString('N')
+  Write-Json $pairingFile @{ salt=$salt; codeHash=(Get-Sha256Hex ($salt+':'+$code));
+    expires=(Get-Date).AddMinutes(10).ToUniversalTime().ToString('o'); attempts=0 }
+  return $code
+}
+function Show-Pairing {
+  $code = New-PairingCode
+  $f = New-Object System.Windows.Forms.Form
+  $f.Text = L 'Add agent - pairing code' '新增 agent - 配對碼'
+  $f.ClientSize = New-Object System.Drawing.Size 460, 340
+  $f.FormBorderStyle='FixedDialog'; $f.MaximizeBox=$false; $f.StartPosition='CenterScreen'; $f.TopMost=$true
+  $f.BackColor = C (Pal).bg
+  $big = New-Object System.Windows.Forms.Label
+  $big.Text = $code
+  $big.Font = New-Object System.Drawing.Font 'Segoe UI Semibold', 44
+  $big.TextAlign='MiddleCenter'; $big.Size=New-Object System.Drawing.Size 420,80
+  $big.Location=New-Object System.Drawing.Point 20,20; $big.ForeColor=C (Pal).text; $big.BackColor=C (Pal).bg
+  $f.Controls.Add($big)
+  $info = New-Object System.Windows.Forms.Label
+  $info.Text = L "Give this code to your agent within 10 minutes. One-time use; invalid after 5 wrong attempts.`n`nAgent: POST /pair {`"code`":`"$code`",`"agent_name`":`"MyAgent`"} to this PC's standby-cua URL, store the returned token, send it as X-CUA-Token. Still locked until you approve." "10 分鐘內把配對碼給你的 agent。一次性，錯 5 次失效。`n`nAgent：POST /pair {`"code`":`"$code`",`"agent_name`":`"MyAgent`"} 到這台電腦的 standby-cua URL，保存回傳 token，以 X-CUA-Token 發送。批准前仍鎖定。"
+  $info.Size=New-Object System.Drawing.Size 420,140; $info.Location=New-Object System.Drawing.Point 20,110
+  $info.ForeColor=C (Pal).text; $info.BackColor=C (Pal).bg
+  $f.Controls.Add($info)
+  $copy = New-Object System.Windows.Forms.Button
+  $copy.Text = L 'Copy code' '複製配對碼'; $copy.Size=New-Object System.Drawing.Size 160,40
+  $copy.Location=New-Object System.Drawing.Point 70,272; Style-Button $copy $true
+  $copy.Add_Click({ [System.Windows.Forms.Clipboard]::SetText($code) })
+  $f.Controls.Add($copy)
+  $close = New-Object System.Windows.Forms.Button
+  $close.Text = L 'Close' '關閉'; $close.Size=New-Object System.Drawing.Size 160,40
+  $close.Location=New-Object System.Drawing.Point 242,272; Style-Button $close $false
+  $close.DialogResult=[System.Windows.Forms.DialogResult]::OK
+  $f.Controls.Add($close)
+  [void]$f.ShowDialog()
+}
+
+# ---------- tunnel tutorial / setup ----------
+function Show-TunnelWizard {
+  $f = New-Object System.Windows.Forms.Form
+  $f.Text = L 'Tunnel setup' 'Tunnel 設定'
+  $f.ClientSize = New-Object System.Drawing.Size 640, 560
+  $f.FormBorderStyle='FixedDialog'; $f.MaximizeBox=$false; $f.StartPosition='CenterScreen'
+  $f.BackColor = C (Pal).bg
+  $box = New-Object System.Windows.Forms.TextBox
+  $box.Multiline=$true; $box.ReadOnly=$true; $box.ScrollBars='Vertical'; $box.WordWrap=$true
+  $box.Font = New-Object System.Drawing.Font 'Segoe UI', 10
+  $box.Size=New-Object System.Drawing.Size 600,330; $box.Location=New-Object System.Drawing.Point 20,16
+  $box.Text = L @"
+QUICK TUNNEL (default, try it): no Cloudflare account, instant temporary https://*.trycloudflare.com URL. Click 'Start Quick Tunnel', copy the URL from the window to your agent. URL changes every run.
+
+NAMED TUNNEL + ACCESS (stable, recommended):
+1. Create a free Cloudflare account and add your domain (DNS on Cloudflare).
+2. dash.cloudflare.com -> Zero Trust -> Networks -> Tunnels -> Create a tunnel -> Cloudflared -> name: standby-cua -> Save.
+3. Copy ONLY the tunnel token (long eyJ... string) and paste it in the box below, then 'Save + start named tunnel'. Never share it.
+4. Tunnel -> Public Hostname -> Add: Subdomain cua, Domain your-domain.com, Type HTTP, URL 127.0.0.1:18766. Save.
+5. Zero Trust -> Access -> Applications -> Add self-hosted app for cua.your-domain.com. Policy: Allow your email. For the agent: Access -> Service Auth -> create service token, add policy Action=Service Auth with that token.
+6. Agent URL: https://cua.your-domain.com/mcp with CF-Access-Client-Id/Secret headers + X-CUA-Token (per-agent token from pairing).
+Full guide: docs\TUNNEL-TUTORIAL.md in the install folder / on GitHub.
+"@ @"
+QUICK TUNNEL（預設試用）：不用 Cloudflare 帳號，立即有臨時 https://*.trycloudflare.com URL。按「啟動 Quick Tunnel」，把窗口顯示的 URL 給 agent。每次重啟 URL 會變。
+
+NAMED TUNNEL + ACCESS（穩定，推薦）：
+1. 註冊免費 Cloudflare 帳號，把你的域名 DNS 放到 Cloudflare。
+2. dash.cloudflare.com -> Zero Trust -> Networks -> Tunnels -> Create a tunnel -> Cloudflared -> 名稱 standby-cua -> Save。
+3. 只複製 tunnel token（eyJ... 長字串），貼到下面欄位，按「保存並啟動 Named Tunnel」。不要分享它。
+4. Tunnel -> Public Hostname -> Add：Subdomain cua、Domain your-domain.com、Type HTTP、URL 127.0.0.1:18766。Save。
+5. Zero Trust -> Access -> Applications -> 新增 self-hosted app（cua.your-domain.com）。Policy：Allow 你的 email。Agent 用：Access -> Service Auth 建立 service token，加 Action=Service Auth 的 policy。
+6. Agent URL：https://cua.your-domain.com/mcp，加 CF-Access-Client-Id/Secret + X-CUA-Token（配對得到的 per-agent token）。
+完整教學：安裝目錄 docs\TUNNEL-TUTORIAL.md／GitHub。
+"@
+  $f.Controls.Add($box)
+  $lbl = New-Object System.Windows.Forms.Label
+  $lbl.Text = L 'Named tunnel token (paste here, stored only on this PC):' 'Named Tunnel token（貼在這裡，只存在這台電腦）：'
+  $lbl.AutoSize=$true; $lbl.Location=New-Object System.Drawing.Point 20,358; $lbl.ForeColor=C (Pal).text; $lbl.BackColor=C (Pal).bg
+  $f.Controls.Add($lbl)
+  $tok = New-Object System.Windows.Forms.TextBox
+  $tok.UseSystemPasswordChar=$true; $tok.Size=New-Object System.Drawing.Size 600,28
+  $tok.Location=New-Object System.Drawing.Point 20,384
+  $f.Controls.Add($tok)
+  $quick = New-Object System.Windows.Forms.Button
+  $quick.Text=L 'Start Quick Tunnel' '啟動 Quick Tunnel'; $quick.Size=New-Object System.Drawing.Size 190,42
+  $quick.Location=New-Object System.Drawing.Point 20,428; Style-Button $quick $true
+  $quick.Add_Click({ Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $PSScriptRoot 'setup-tunnel.ps1'),'-Mode','Quick' })
+  $f.Controls.Add($quick)
+  $named = New-Object System.Windows.Forms.Button
+  $named.Text=L 'Save + start named tunnel' '保存並啟動 Named Tunnel'; $named.Size=New-Object System.Drawing.Size 220,42
+  $named.Location=New-Object System.Drawing.Point 222,428; Style-Button $named $false
+  $named.Add_Click({
+    if (-not $tok.Text.Trim()) { [void][System.Windows.Forms.MessageBox]::Show((L 'Paste the tunnel token first (step 3).' '請先貼上 tunnel token（步驟 3）。'),'standby-cua'); return }
+    Set-Content $tokenFile $tok.Text.Trim() -Encoding ascii
+    Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $PSScriptRoot 'setup-tunnel.ps1'),'-Mode','InstallAutostart'
+  })
+  $f.Controls.Add($named)
+  $dash = New-Object System.Windows.Forms.Button
+  $dash.Text=L 'Open Cloudflare dashboard' '開啟 Cloudflare 控制台'; $dash.Size=New-Object System.Drawing.Size 190,42
+  $dash.Location=New-Object System.Drawing.Point 454,428; Style-Button $dash $false
+  $dash.Add_Click({ Start-Process 'https://dash.cloudflare.com/' })
+  $f.Controls.Add($dash)
+  $close = New-Object System.Windows.Forms.Button
+  $close.Text=L 'Close' '關閉'; $close.Size=New-Object System.Drawing.Size 140,40
+  $close.Location=New-Object System.Drawing.Point 250,492; Style-Button $close $false
+  $close.DialogResult=[System.Windows.Forms.DialogResult]::OK
+  $f.Controls.Add($close)
+  [void]$f.ShowDialog()
+}
+
+# ---------- settings / agents / queue ----------
+function Show-Settings {
+  $f = New-Object System.Windows.Forms.Form
+  $f.Text = L 'Settings - agents, queue, clipboard' '設定 - agents、排隊、剪貼簿'
+  $f.ClientSize = New-Object System.Drawing.Size 640, 560
+  $f.FormBorderStyle='FixedDialog'; $f.MaximizeBox=$false; $f.StartPosition='CenterScreen'
+  $f.BackColor = C (Pal).bg
+  $list = New-Object System.Windows.Forms.ListBox
+  $list.Size=New-Object System.Drawing.Size 600,240; $list.Location=New-Object System.Drawing.Point 20,16
+  $list.Font = New-Object System.Drawing.Font 'Segoe UI', 10
+  $f.Controls.Add($list)
+  function Refresh-List {
+    $list.Items.Clear()
+    $agents=@(Read-Json $agentsFile @())
+    $q=@(Read-Json $queueFile @())
+    foreach ($ag in $agents) {
+      $pos = -1; for ($i=0;$i -lt $q.Count;$i++) { if ($q[$i].agentId -eq $ag.id) { $pos=$i } }
+      $state = if ($ag.approvalMode -eq 'forever') { L 'forever' '永遠' }
+               elseif ($ag.approvedUntil) { "$($ag.approvedUntil)" } else { L 'locked' '鎖定' }
+      $queueTxt = if ($pos -eq 0) { L 'CONTROLLING' '控制中' } elseif ($pos -gt 0) { (L 'queue #' '排隊 #') + ($pos+1) } else { '-' }
+      [void]$list.Items.Add("$($ag.name)  [$queueTxt]  approval=$state  adminAlways=$($ag.adminAlways)  dangerousDontAsk=$($ag.dangerousDontAsk)  id=$($ag.id)")
+    }
+    if ($list.Items.Count -eq 0) { [void]$list.Items.Add((L 'No agents yet - use Add agent pairing.' '未有 agent，請用新增 agent 配對。')) }
+  }
+  Refresh-List
+  function Selected-Agent {
+    if ($list.SelectedIndex -lt 0) { return $null }
+    $agents=@(Read-Json $agentsFile @())
+    if ($list.SelectedIndex -ge $agents.Count) { return $null }
+    return $agents[$list.SelectedIndex]
+  }
+  function Update-Agent($mutate) {
+    $sel = Selected-Agent; if (-not $sel) { return }
+    $agents=@(Read-Json $agentsFile @())
+    foreach ($ag in $agents) { if ($ag.id -eq $sel.id) { & $mutate $ag } }
+    Write-Json $agentsFile $agents; Refresh-List
+  }
+  $btns = @(
+    @{ t=(L 'Revoke approval' '撤銷批准'); x=20; y=272; a={ Update-Agent { param($ag) $ag.approvalMode='none'; $ag.approvedUntil=$null } } },
+    @{ t=(L 'Approve forever' '永遠批准'); x=222; y=272; a={ Update-Agent { param($ag) $ag.approvalMode='forever'; $ag.approvedUntil=$null } } },
+    @{ t=(L 'Approve 2 hours' '批准 2 小時'); x=424; y=272; a={ Update-Agent { param($ag) $ag.approvalMode='duration'; $ag.approvedUntil=(Get-Date).AddHours(2).ToUniversalTime().ToString('o') } } },
+    @{ t=(L 'Toggle admin-always' '切換管理員永遠允許'); x=20; y=326; a={ Update-Agent { param($ag) $ag.adminAlways = -not [bool]$ag.adminAlways } } },
+    @{ t=(L 'Toggle dangerous dont-ask' '切換危險指令不要再問'); x=222; y=326; a={ Update-Agent { param($ag) $ag.dangerousDontAsk = -not [bool]$ag.dangerousDontAsk } } },
+    @{ t=(L 'Remove agent' '移除 agent'); x=424; y=326; a={
+        $sel=Selected-Agent; if ($sel) {
+          Write-Json $agentsFile @(@(Read-Json $agentsFile @()) | Where-Object { $_.id -ne $sel.id })
+          Write-Json $queueFile @(@(Read-Json $queueFile @()) | Where-Object { $_.agentId -ne $sel.id })
+          Refresh-List } } }
+  )
+  foreach ($bd in $btns) {
+    $b = New-Object System.Windows.Forms.Button
+    $b.Text=$bd.t; $b.Size=New-Object System.Drawing.Size 196,42
+    $b.Location=New-Object System.Drawing.Point $bd.x,$bd.y; Style-Button $b $false
+    $act=$bd.a; $b.Add_Click($act)
+    $f.Controls.Add($b)
+  }
+  # Queue-jump with 5-second cooldown confirm (Q30)
+  $jump = New-Object System.Windows.Forms.Button
+  $jump.Text=L 'Queue-jump selected to front (5s cooldown)' '插隊：選取的 agent 到最前（5 秒冷卻）'
+  $jump.Size=New-Object System.Drawing.Size 420,42; $jump.Location=New-Object System.Drawing.Point 20,382
+  Style-Button $jump $true
+  $jump.Add_Click({
+    $sel=Selected-Agent; if (-not $sel) { return }
+    $jump.Enabled=$false; $script:cd=5; $base=$jump.Text
+    $jump.Text = $base + " ($script:cd)"
+    $t=New-Object System.Windows.Forms.Timer; $t.Interval=1000
+    $t.Add_Tick({
+      $script:cd--
+      if ($script:cd -gt 0) { $jump.Text = $base + " ($script:cd)"; return }
+      $t.Stop()
+      $r=[System.Windows.Forms.MessageBox]::Show((L "Move $($sel.name) to front of control queue?" "把 $($sel.name) 移到控制隊列最前？"),'standby-cua','YesNo','Warning','Button2')
+      if ($r -eq 'Yes') {
+        $q=@(@(Read-Json $queueFile @()) | Where-Object { $_.agentId -ne $sel.id })
+        $newQ=@([pscustomobject]@{agentId=$sel.id;since=(Get-Date).ToUniversalTime().ToString('o')}) + $q
+        Write-Json $queueFile $newQ; Refresh-List
+      }
+      $jump.Text=$base; $jump.Enabled=$true
+    })
+    $t.Start()
+  })
+  $f.Controls.Add($jump)
+  $clipLbl = New-Object System.Windows.Forms.Label
+  $clipLbl.Text=L 'Clipboard:' '剪貼簿：'; $clipLbl.AutoSize=$true
+  $clipLbl.Location=New-Object System.Drawing.Point 20,442; $clipLbl.ForeColor=C (Pal).text; $clipLbl.BackColor=C (Pal).bg
+  $f.Controls.Add($clipLbl)
+  $clip = New-Object System.Windows.Forms.ComboBox
+  $clip.DropDownStyle='DropDownList'; $clip.Size=New-Object System.Drawing.Size 360,28
+  $clip.Location=New-Object System.Drawing.Point 110,438
+  [void]$clip.Items.Add((L 'Controlling agent only (default)' '只有控制中 agent（預設）'))
+  [void]$clip.Items.Add((L 'All approved agents may read' '所有批准 agent 可讀'))
+  [void]$clip.Items.Add((L 'Ask per read' '每次讀取要批准'))
+  $settings = Read-Json $settingsFile $null
+  $clip.SelectedIndex = switch ([string]$settings.clipboardMode) { 'all-approved' {1} 'ask' {2} default {0} }
+  $clip.Add_SelectedIndexChanged({
+    $s = Read-Json $settingsFile ([pscustomobject]@{})
+    $mode = @('controller','all-approved','ask')[$clip.SelectedIndex]
+    $s | Add-Member -NotePropertyName clipboardMode -NotePropertyValue $mode -Force
+    Write-Json $settingsFile $s
+  })
+  $f.Controls.Add($clip)
+  $close = New-Object System.Windows.Forms.Button
+  $close.Text=L 'Close' '關閉'; $close.Size=New-Object System.Drawing.Size 140,40
+  $close.Location=New-Object System.Drawing.Point 250,492; Style-Button $close $false
+  $close.DialogResult=[System.Windows.Forms.DialogResult]::OK
+  $f.Controls.Add($close)
+  [void]$f.ShowDialog()
+}
+
+# ---------- first-run wizard ----------
+function Show-Wizard {
+  $f = New-Object System.Windows.Forms.Form
+  $f.Text = L 'standby-cua setup wizard' 'standby-cua 設定精靈'
+  $f.ClientSize = New-Object System.Drawing.Size 560, 440
+  $f.FormBorderStyle='FixedDialog'; $f.MaximizeBox=$false; $f.StartPosition='CenterScreen'
+  $f.BackColor = C (Pal).bg
+  $label = New-Object System.Windows.Forms.Label
+  $label.Text = L "Welcome. No tokens were needed to install.`n`nStep 1: Add your agent (6-digit pairing code).`nStep 2: Set up a tunnel if the agent is not on this PC (Quick Tunnel default, Named Tunnel stable).`nStep 3: Agent connects locked; you approve name+purpose and duration.`n`nLanguage follows Windows. Settings can change everything later." "歡迎。安裝不用任何 token。`n`n步驟 1：新增 agent（6 位配對碼）。`n步驟 2：agent 不在這台電腦時設定 tunnel（Quick Tunnel 預設，Named Tunnel 穩定）。`n步驟 3：agent 連入時鎖定；你批准名稱＋目的和時長。`n`n語言跟隨 Windows，之後可在設定更改。"
+  $label.Size=New-Object System.Drawing.Size 520,220; $label.Location=New-Object System.Drawing.Point 20,20
+  $label.Font=New-Object System.Drawing.Font 'Segoe UI',11; $label.ForeColor=C (Pal).text; $label.BackColor=C (Pal).bg
+  $f.Controls.Add($label)
+  $b1=New-Object System.Windows.Forms.Button; $b1.Text=L '1. Add agent (pairing code)' '1. 新增 agent（配對碼）'
+  $b1.Size=New-Object System.Drawing.Size 250,46; $b1.Location=New-Object System.Drawing.Point 20,262; Style-Button $b1 $true
+  $b1.Add_Click({ Show-Pairing }); $f.Controls.Add($b1)
+  $b2=New-Object System.Windows.Forms.Button; $b2.Text=L '2. Tunnel setup + tutorial' '2. Tunnel 設定＋教學'
+  $b2.Size=New-Object System.Drawing.Size 250,46; $b2.Location=New-Object System.Drawing.Point 290,262; Style-Button $b2 $false
+  $b2.Add_Click({ Show-TunnelWizard }); $f.Controls.Add($b2)
+  $b3=New-Object System.Windows.Forms.Button; $b3.Text=L 'Done - open status' '完成 - 開啟狀態'
+  $b3.Size=New-Object System.Drawing.Size 250,46; $b3.Location=New-Object System.Drawing.Point 155,328; Style-Button $b3 $false
+  $b3.DialogResult=[System.Windows.Forms.DialogResult]::OK; $f.Controls.Add($b3)
+  [void]$f.ShowDialog()
+  if (-not (Test-Path $settingsFile)) { Write-Json $settingsFile @{ clipboardMode='controller'; auditDays=30 } }
+}
+
+# ---------- main status window ----------
 $form = New-Object System.Windows.Forms.Form
 $form.Text = 'standby-cua'
-$form.ClientSize = New-Object System.Drawing.Size 380, 520
-$form.FormBorderStyle = 'FixedSingle'
-$form.MaximizeBox = $false
-$form.StartPosition = 'CenterScreen'
+$form.ClientSize = New-Object System.Drawing.Size 400, 560
+$form.FormBorderStyle='FixedSingle'; $form.MaximizeBox=$false; $form.StartPosition='CenterScreen'
 $form.Font = New-Object System.Drawing.Font 'Segoe UI', 10
-
-$card = New-Object System.Windows.Forms.Panel
-$card.Location = New-Object System.Drawing.Point 16, 16
-$card.Size = New-Object System.Drawing.Size 348, 488
-$card.Add_Paint({
-  param($s, $e)
-  $pal = if ($script:dark) { $palettes.dark } else { $palettes.light }
-  $e.Graphics.SmoothingMode = 'AntiAlias'
-  $rect = New-Object System.Drawing.Rectangle 0, 0, ($s.Width - 1), ($s.Height - 1)
-  $path = New-RoundedPath $rect 18
-  $brush = New-Object System.Drawing.SolidBrush (C $pal.card)
-  $e.Graphics.FillPath($brush, $path)
-  $pen = New-Object System.Drawing.Pen (C $pal.line), 1
-  $e.Graphics.DrawPath($pen, $path)
-  $brush.Dispose(); $pen.Dispose(); $path.Dispose()
-})
-$form.Controls.Add($card)
-
 $title = New-Object System.Windows.Forms.Label
-$title.Text = 'standby-cua'
-$title.Font = New-Object System.Drawing.Font 'Segoe UI Semibold', 13
-$title.Location = New-Object System.Drawing.Point 24, 20
-$title.AutoSize = $true
-$card.Controls.Add($title)
-
+$title.Text='standby-cua'; $title.Font=New-Object System.Drawing.Font 'Segoe UI Semibold',14
+$title.Location=New-Object System.Drawing.Point 24,18; $title.AutoSize=$true
+$form.Controls.Add($title)
 $themeBtn = New-Object System.Windows.Forms.Button
-$themeBtn.Text = 'Dark'
-$themeBtn.Size = New-Object System.Drawing.Size 64, 28
-$themeBtn.Location = New-Object System.Drawing.Point 260, 18
-$themeBtn.FlatStyle = 'Flat'
-$themeBtn.FlatAppearance.BorderSize = 0
-$themeBtn.Cursor = 'Hand'
-$card.Controls.Add($themeBtn)
-
-# Big status dot (custom paint, soft ring like a toggle)
-$script:dotColor = $grey
+$themeBtn.Size=New-Object System.Drawing.Size 70,30; $themeBtn.Location=New-Object System.Drawing.Point 306,16
+$form.Controls.Add($themeBtn)
+$script:dotColor = [System.Drawing.Color]::Gray
 $dot = New-Object System.Windows.Forms.Panel
-$dot.Size = New-Object System.Drawing.Size 120, 120
-$dot.Location = New-Object System.Drawing.Point 114, 64
-$dot.Add_Paint({
-  param($s, $e)
-  $e.Graphics.SmoothingMode = 'AntiAlias'
-  $ring = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(36, $script:dotColor))
-  $e.Graphics.FillEllipse($ring, 0, 0, 119, 119)
-  $core = New-Object System.Drawing.SolidBrush $script:dotColor
-  $e.Graphics.FillEllipse($core, 22, 22, 76, 76)
-  $ring.Dispose(); $core.Dispose()
-})
-$card.Controls.Add($dot)
-
+$dot.Size=New-Object System.Drawing.Size 110,110; $dot.Location=New-Object System.Drawing.Point 145,58
+$dot.Add_Paint({ param($s,$e)
+  $e.Graphics.SmoothingMode='AntiAlias'
+  $ring=New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(36,$script:dotColor))
+  $e.Graphics.FillEllipse($ring,0,0,109,109)
+  $core=New-Object System.Drawing.SolidBrush $script:dotColor
+  $e.Graphics.FillEllipse($core,20,20,70,70); $ring.Dispose(); $core.Dispose() })
+$form.Controls.Add($dot)
 $status = New-Object System.Windows.Forms.Label
-$status.Text = 'Checking...'
-$status.Font = New-Object System.Drawing.Font 'Segoe UI Semibold', 20
-$status.TextAlign = 'MiddleCenter'
-$status.Size = New-Object System.Drawing.Size 348, 36
-$status.Location = New-Object System.Drawing.Point 0, 196
-$card.Controls.Add($status)
-
+$status.Font=New-Object System.Drawing.Font 'Segoe UI Semibold',20; $status.TextAlign='MiddleCenter'
+$status.Size=New-Object System.Drawing.Size 400,38; $status.Location=New-Object System.Drawing.Point 0,178
+$form.Controls.Add($status)
 $subtitle = New-Object System.Windows.Forms.Label
-$subtitle.Text = ''
-$subtitle.Font = New-Object System.Drawing.Font 'Segoe UI', 10
-$subtitle.TextAlign = 'MiddleCenter'
-$subtitle.Size = New-Object System.Drawing.Size 324, 40
-$subtitle.Location = New-Object System.Drawing.Point 12, 234
-$card.Controls.Add($subtitle)
-
-# detail rows: tunnel / approval / version
-$rows = @{}
-$y = 286
-foreach ($key in @('Tunnel', 'Approval', 'Version')) {
-  $k = New-Object System.Windows.Forms.Label
-  $k.Text = $key
-  $k.Font = New-Object System.Drawing.Font 'Segoe UI', 9
-  $k.Location = New-Object System.Drawing.Point 24, $y
-  $k.AutoSize = $true
-  $card.Controls.Add($k)
-  $v = New-Object System.Windows.Forms.Label
-  $v.Text = '-'
-  $v.Font = New-Object System.Drawing.Font 'Segoe UI Semibold', 9
-  $v.TextAlign = 'MiddleRight'
-  $v.Size = New-Object System.Drawing.Size 190, 20
-  $v.Location = New-Object System.Drawing.Point 134, ($y - 2)
-  $card.Controls.Add($v)
-  $rows[$key] = @{ k = $k; v = $v }
-  $y += 26
+$subtitle.TextAlign='MiddleCenter'; $subtitle.Size=New-Object System.Drawing.Size 360,44
+$subtitle.Location=New-Object System.Drawing.Point 20,220
+$form.Controls.Add($subtitle)
+$detail = New-Object System.Windows.Forms.Label
+$detail.TextAlign='MiddleCenter'; $detail.Size=New-Object System.Drawing.Size 360,30
+$detail.Location=New-Object System.Drawing.Point 20,268
+$form.Controls.Add($detail)
+function New-Btn($text,$x,$y,$w,$primary,$action) {
+  $b=New-Object System.Windows.Forms.Button; $b.Text=$text
+  $b.Size=New-Object System.Drawing.Size $w,42; $b.Location=New-Object System.Drawing.Point $x,$y
+  $b.Tag=$primary; $b.Add_Click($action); $form.Controls.Add($b); return $b
 }
-
-function New-ActionButton([string]$text, [int]$x, [int]$y, [int]$w, [bool]$primary) {
-  $b = New-Object System.Windows.Forms.Button
-  $b.Text = $text
-  $b.Size = New-Object System.Drawing.Size $w, 38
-  $b.Location = New-Object System.Drawing.Point $x, $y
-  $b.FlatStyle = 'Flat'
-  $b.FlatAppearance.BorderSize = 0
-  $b.Font = New-Object System.Drawing.Font 'Segoe UI Semibold', 10
-  $b.Cursor = 'Hand'
-  $b.Tag = $primary
-  $card.Controls.Add($b)
-  return $b
-}
-$approveBtn = New-ActionButton 'Request approval' 24 378 148 $true
-$revokeBtn  = New-ActionButton 'Revoke' 180 378 144 $false
-$logBtn     = New-ActionButton 'Audit log' 24 426 148 $false
-$tunnelBtn  = New-ActionButton 'Setup tunnel' 180 426 144 $false
-$allBtns = @($approveBtn, $revokeBtn, $logBtn, $tunnelBtn, $themeBtn)
-
+$addBtn = New-Btn (L 'Add agent' '新增 agent') 24 312 168 $true { Show-Pairing }
+$wizBtn = New-Btn (L 'Setup wizard' '設定精靈') 208 312 168 $false { Show-Wizard }
+$tunBtn = New-Btn (L 'Tunnel setup' 'Tunnel 設定') 24 366 168 $false { Show-TunnelWizard }
+$setBtn = New-Btn (L 'Settings / queue' '設定／排隊') 208 366 168 $false { Show-Settings }
+$logBtn = New-Btn (L 'Audit log' '審計記錄') 24 420 168 $false {
+  if (Test-Path $logFile) { Start-Process notepad $logFile }
+  else { [void][System.Windows.Forms.MessageBox]::Show((L 'No audit log yet.' '未有審計記錄。'),'standby-cua') } }
+$revokeBtn = New-Btn (L 'Revoke all' '撤銷全部') 208 420 168 $false {
+  $agents=@(Read-Json $agentsFile @())
+  foreach ($ag in $agents) { $ag.approvalMode='none'; $ag.approvedUntil=$null }
+  Write-Json $agentsFile $agents; Write-Json $queueFile @(); Update-Status }
+$allBtns=@($addBtn,$wizBtn,$tunBtn,$setBtn,$logBtn,$revokeBtn,$themeBtn)
 function Apply-Theme {
-  $pal = if ($script:dark) { $palettes.dark } else { $palettes.light }
-  $form.BackColor = C $pal.bg
-  $card.BackColor = C $pal.bg
-  foreach ($lbl in @($title, $status)) { $lbl.ForeColor = C $pal.text; $lbl.BackColor = C $pal.card }
-  $subtitle.ForeColor = C $pal.sub; $subtitle.BackColor = C $pal.card
-  $dot.BackColor = C $pal.card
-  foreach ($key in $rows.Keys) {
-    $rows[$key].k.ForeColor = C $pal.sub; $rows[$key].k.BackColor = C $pal.card
-    $rows[$key].v.ForeColor = C $pal.text; $rows[$key].v.BackColor = C $pal.card
-  }
-  foreach ($b in $allBtns) {
-    if ($b.Tag -eq $true) { $b.BackColor = C $pal.primary; $b.ForeColor = C $pal.primaryText }
-    else { $b.BackColor = C $pal.btn; $b.ForeColor = C $pal.btnText }
-  }
+  $pal=Pal; $form.BackColor=C $pal.bg
+  foreach ($lbl in @($title,$status,$detail)) { $lbl.ForeColor=C $pal.text; $lbl.BackColor=C $pal.bg }
+  $subtitle.ForeColor=C $pal.sub; $subtitle.BackColor=C $pal.bg
+  $dot.BackColor=C $pal.bg
+  foreach ($b in $allBtns) { Style-Button $b ([bool]$b.Tag) }
   $themeBtn.Text = if ($script:dark) { 'Light' } else { 'Dark' }
-  $card.Invalidate(); $dot.Invalidate()
+  $dot.Invalidate()
 }
 $themeBtn.Add_Click({ $script:dark = -not $script:dark; Apply-Theme })
-
-# --- state ---
-function Get-ApprovalUntil {
-  if (-not (Test-Path $approveFile)) { return $null }
-  try { return [datetime]::Parse((Get-Content $approveFile -Raw).Trim()).ToUniversalTime() } catch { return $null }
-}
-function Get-TunnelMode {
-  # Classify only; never surface the command line (it can carry a token).
-  try {
-    $procs = Get-CimInstance Win32_Process -Filter "Name='cloudflared.exe'" -ErrorAction Stop
-    foreach ($p in $procs) {
-      if ($p.CommandLine -match '--url') { return 'Quick Tunnel (temporary URL)' }
-      if ($p.CommandLine -match 'tunnel') { return 'Named tunnel (stable)' }
-    }
-    if ($procs) { return 'cloudflared running' }
-  } catch {}
-  if (Test-Path $tokenFile) { return 'Named tunnel configured, not running' }
-  return 'Not set up (local only)'
-}
-
-$script:busy = $false
 function Update-Status {
-  if ($script:busy) { return }
-  $script:busy = $true
   try {
-    $until = Get-ApprovalUntil
-    $now = (Get-Date).ToUniversalTime()
-    $rows['Tunnel'].v.Text = Get-TunnelMode
-    try {
-      $h = Invoke-RestMethod "http://127.0.0.1:$Port/health" -TimeoutSec 2
-      $rows['Version'].v.Text = "v$($h.version) - 127.0.0.1:$Port"
-      if ($h.approved -and $until -and $until -gt $now) {
-        $left = $until - $now
-        $script:dotColor = $green
-        $status.Text = 'Approved'
-        $subtitle.Text = 'Your agent can see and control this PC.'
-        $rows['Approval'].v.Text = ('{0}h {1:00}m left' -f [int]$left.TotalHours, $left.Minutes)
-        $approveBtn.Enabled = $false; $revokeBtn.Enabled = $true
-      } else {
-        $script:dotColor = $red
-        $status.Text = 'Locked standby'
-        $subtitle.Text = 'Agent may connect, but sees and controls nothing until you approve.'
-        $rows['Approval'].v.Text = 'Not approved'
-        $approveBtn.Enabled = $true; $revokeBtn.Enabled = $false
-      }
-    } catch {
-      $script:dotColor = $grey
-      $status.Text = 'Offline'
-      $subtitle.Text = 'Standby server not reachable. Is the logon task running?'
-      $rows['Version'].v.Text = "127.0.0.1:$Port"
-      $rows['Approval'].v.Text = '-'
-      $approveBtn.Enabled = $false; $revokeBtn.Enabled = $false
+    $h = Invoke-RestMethod "http://127.0.0.1:$Port/health" -TimeoutSec 2
+    $agents=@(Read-Json $agentsFile @())
+    if ($h.approved) {
+      $script:dotColor=[System.Drawing.ColorTranslator]::FromHtml('#22C55E')
+      $status.Text=L 'Approved' '已批准'
+      $subtitle.Text=L 'An agent can see and control this PC.' 'Agent 可以查看並控制這台電腦。'
+    } else {
+      $script:dotColor=[System.Drawing.ColorTranslator]::FromHtml('#EF4444')
+      $status.Text=L 'Locked standby' '鎖定待命'
+      $subtitle.Text=L 'Agents may connect, but see/control nothing until you approve.' 'Agent 可連入，但批准前看不到也控制不了。'
     }
-    $dot.Invalidate()
-  } finally { $script:busy = $false }
+    $detail.Text = "v$($h.version)  127.0.0.1:$Port  agents=$($agents.Count)"
+  } catch {
+    $script:dotColor=[System.Drawing.Color]::Gray
+    $status.Text=L 'Offline' '離線'
+    $subtitle.Text=L 'Standby server not reachable. It starts at logon (locked).' '待命伺服器未回應，登入時會自動啟動（鎖定）。'
+    $detail.Text="127.0.0.1:$Port"
+  }
+  $dot.Invalidate()
 }
-
-$approveBtn.Add_Click({
-  # Same popup the agent triggers: default No, Yes unlocks for 2 hours.
-  Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $PSScriptRoot 'approve-popup-cua.ps1')
-})
-$revokeBtn.Add_Click({
-  Remove-Item $approveFile -Force -ErrorAction SilentlyContinue
-  Update-Status
-})
-$logBtn.Add_Click({
-  if (Test-Path $logFile) { Start-Process notepad $logFile }
-  else { [void][System.Windows.Forms.MessageBox]::Show('No audit log yet.', 'standby-cua') }
-})
-$tunnelBtn.Add_Click({
-  $bat = Join-Path $PSScriptRoot 'setup-tunnel.bat'
-  if (Test-Path $bat) { Start-Process cmd -ArgumentList '/c', "`"$bat`"" }
-})
-
 Apply-Theme
+if ($Wizard -or -not (Test-Path $settingsFile)) { Show-Wizard }
 Update-Status
-$timer = New-Object System.Windows.Forms.Timer
-$timer.Interval = 2000
-$timer.Add_Tick({ Update-Status })
-$timer.Start()
+$timer=New-Object System.Windows.Forms.Timer; $timer.Interval=3000
+$timer.Add_Tick({ Update-Status }); $timer.Start()
 $form.Add_FormClosed({ $timer.Stop() })
 [void]$form.ShowDialog()

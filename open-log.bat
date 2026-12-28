@@ -1,3 +1,3 @@
-@echo off
-cd /d "%~dp0"
-if exist audit.log (start "" notepad audit.log) else (echo No audit.log yet. & pause)
+@echo off
+cd /d "%~dp0"
+if exist cua-audit.log (start "" notepad cua-audit.log) else (echo No cua-audit.log yet. & pause)

@@ -1,9 +1,18 @@
 # Changelog
 
-## Unreleased
+## 0.1.5
+- Beta release. AI-assisted project; Windows on-device testing still pending.
+- Installer (EXE/MSI) no longer has any token fields; installation succeeds with nothing to fill in. Setup moved to the GUI first-run wizard.
+- Agent pairing: GUI **Add agent** shows a 6-digit one-time pairing code (10-minute expiry, invalid after 5 wrong attempts); the agent exchanges it at `POST /pair` `{code, agent_name}` for its own permanent per-agent token, sent afterwards as `X-CUA-Token`. Per-agent tokens are hashed at rest and individually revocable in settings.
+- Approval popup shows agent name + purpose; owner chooses 30 minutes / 2 hours / 8 hours / forever. Approvals can be changed or revoked in settings. Locked by default.
+- Multi-agent queue: one agent controls the desktop, others wait FIFO with read-only / screenshot / shell access; owner can queue-jump an agent (5-second cooldown). Clipboard is controlling-agent only by default, configurable in settings.
+- Dangerous shell commands need extra approval via a scrollable list with approve-all; per-agent "don't ask again" is permanent and revocable in settings.
+- Admin approval remains per-target and one-time, with a 5-second cooldown by default.
+- Audit log is text-only and kept for 30 days.
+- Tunnel setup in the GUI wizard: Quick Tunnel by default for trials (no account, temporary `trycloudflare.com` URL), or Named Tunnel + Cloudflare Access for a stable hostname. New step-by-step guide in English and Chinese: `docs/TUNNEL-TUTORIAL.md`.
+- GUI follows the Windows display language (English / Chinese) with a black-and-white theme.
 - Approval via Windows notification + tray icon + sound (session and admin): click to review, default No preserved (ignore/timeout = No), tray menu opens status GUI or dismisses.
-- Status GUI (`gui-cua.ps1` / `open-gui.bat`): WARP-style card, big Offline/Locked/Approved status, tunnel mode, approval countdown, request/revoke/log/tunnel buttons, light/dark. Tray left-click opens it. No token read or shown.
-- One-click tunnel setup (`setup-tunnel.bat`): Cloudflare Quick Tunnel (instant URL, no account) or named tunnel + Access guide.
+- Status GUI (`gui-cua.ps1` / `open-gui.bat`): WARP-style card, big Offline/Locked/Approved status, tunnel mode, approval countdown, request/revoke/log/tunnel buttons, light/dark. Tray left-click opens it.
 - Tray icon (`tray-cua.ps1`): offline/locked/approved status, one-click revoke, audit log shortcut.
 - README: named-competitor comparison table, FAQ/troubleshooting; demo storyboard and launch drafts in `docs/`.
 

@@ -1,6 +1,7 @@
 ; standby-cua NSIS installer - per-user, no admin, autostart standby (locked).
-; Silent: standby-cua-setup.exe /S /CUATOKEN=<token> /TUNNELTOKEN=<token> /AUTOSTART=1
-; Tokens are written only on the target PC (env var / token.txt), never embedded.
+; No tokens are asked for at install time and install succeeds with none.
+; Setup happens after install in the GUI first-run wizard (pairing code + tunnel).
+; Silent: standby-cua-setup.exe /S /AUTOSTART=1   (or /AUTOSTART=0)
 Unicode True
 RequestExecutionLevel user
 !include "MUI2.nsh"
@@ -9,74 +10,68 @@ RequestExecutionLevel user
 !include "nsDialogs.nsh"
 
 !define APPNAME "standby-cua"
-!define VERSION "1.1.0"
+!define VERSION "0.1.5"
 !define PUBLISHER "Ethanforyou"
 
 Name "${APPNAME}"
 OutFile "standby-cua-setup.exe"
 InstallDir "$LOCALAPPDATA\standby-cua"
 InstallDirRegKey HKCU "Software\${APPNAME}" "InstallDir"
-VIProductVersion "1.1.0.0"
+VIProductVersion "0.1.5.0"
 VIAddVersionKey "ProductName" "${APPNAME}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"
 VIAddVersionKey "FileDescription" "standby-cua installer"
 VIAddVersionKey "LegalCopyright" "MIT"
 
-Var CuaToken
-Var TunnelToken
 Var AutoStart
-Var TokenPageDialog
-Var CuaTokenBox
-Var TunnelTokenBox
+Var OptionsPageDialog
 Var AutoStartBox
+
+!define MUI_FINISHPAGE_TEXT "standby-cua is installed. Setup continues in the GUI first-run wizard (pairing code + tunnel) - no tokens were needed for this install."
+!define MUI_FINISHPAGE_RUN
+!define MUI_FINISHPAGE_RUN_TEXT "Open standby-cua GUI to finish setup (pairing + tunnel)"
+!define MUI_FINISHPAGE_RUN_FUNCTION "LaunchGui"
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
-Page custom TokenPageCreate TokenPageLeave
+Page custom OptionsPageCreate OptionsPageLeave
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
+Function LaunchGui
+  Exec 'cmd.exe /c start "" "$INSTDIR\open-gui.bat"'
+FunctionEnd
+
 Function .onInit
   StrCpy $AutoStart "1"
   ${GetParameters} $R0
-  ${GetOptions} $R0 "/CUATOKEN=" $CuaToken
-  ${GetOptions} $R0 "/TUNNELTOKEN=" $TunnelToken
   ${GetOptions} $R0 "/AUTOSTART=" $R1
   ${If} $R1 != ""
     StrCpy $AutoStart $R1
   ${EndIf}
 FunctionEnd
 
-Function TokenPageCreate
+Function OptionsPageCreate
   ${If} ${Silent}
     Abort
   ${EndIf}
   nsDialogs::Create 1018
-  Pop $TokenPageDialog
-  ${NSD_CreateLabel} 0 0 100% 24u "CUA token (required): long random secret your agent also has. Stored only on this PC."
-  ${NSD_CreatePassword} 0 26u 100% 14u "$CuaToken"
-  Pop $CuaTokenBox
-  ${NSD_CreateLabel} 0 48u 100% 24u "Cloudflare Tunnel token (optional): leave empty to skip tunnel. Stored in token.txt here only."
-  ${NSD_CreatePassword} 0 74u 100% 14u "$TunnelToken"
-  Pop $TunnelTokenBox
-  ${NSD_CreateCheckbox} 0 100u 100% 14u "Start standby automatically at logon (locked until you approve)"
+  Pop $OptionsPageDialog
+  ${NSD_CreateLabel} 0 0 100% 36u "No tokens are needed to install. After install, setup continues in the GUI first-run wizard, where you pair your agent (pairing code) and optionally set up the Cloudflare tunnel."
+  ${NSD_CreateCheckbox} 0 44u 100% 14u "Start standby automatically at logon (locked until you approve)"
   Pop $AutoStartBox
-  ${NSD_Check} $AutoStartBox
+  ${If} $AutoStart == "1"
+    ${NSD_Check} $AutoStartBox
+  ${EndIf}
   nsDialogs::Show
 FunctionEnd
 
-Function TokenPageLeave
-  ${NSD_GetText} $CuaTokenBox $CuaToken
-  ${NSD_GetText} $TunnelTokenBox $TunnelToken
+Function OptionsPageLeave
   ${NSD_GetState} $AutoStartBox $AutoStart
-  ${If} $CuaToken == ""
-    MessageBox MB_OK|MB_ICONEXCLAMATION "CUA token is required. Pick a long random secret and give it to your agent via a secret store."
-    Abort
-  ${EndIf}
 FunctionEnd
 
 Section "Install"
@@ -84,6 +79,7 @@ Section "Install"
   File "..\cua-server.ps1"
   File "..\approve-popup-cua.ps1"
   File "..\approve-admin-popup.ps1"
+  File "..\approve-dangerous-popup.ps1"
   File "..\run-cua.bat"
   File "..\stop-cua.bat"
   File "..\open-log.bat"
@@ -97,30 +93,18 @@ Section "Install"
   File "..\README.md"
   File "..\LICENSE"
   File "..\SECURITY.md"
+  File "..\VERSION"
+  SetOutPath "$INSTDIR\docs"
+  File "..\docs\TUNNEL-TUTORIAL.md"
+  SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
-  ; Token: user env var on this PC only
-  ${If} $CuaToken != ""
-    nsExec::ExecToLog 'setx CUA_TOKEN "$CuaToken"'
-  ${EndIf}
-  ; Tunnel token: token.txt on this PC only
-  ${If} $TunnelToken != ""
-    FileOpen $0 "$INSTDIR\token.txt" w
-    FileWrite $0 "$TunnelToken$\r$\n"
-    FileClose $0
-  ${EndIf}
-
-  ; Autostart standby at logon (server watchdog + tunnel if token given)
+  ; Autostart standby at logon (server watchdog only; the tunnel task is
+  ; created later by the GUI first-run wizard / setup-tunnel, if wanted).
   ${If} $AutoStart == "1"
     nsExec::ExecToLog 'schtasks /Create /F /TN "standby-cua" /SC ONLOGON /TR "cmd.exe /c start /min \"\" \"$INSTDIR\run-cua.bat\""'
-    ${If} $TunnelToken != ""
-      nsExec::ExecToLog 'schtasks /Create /F /TN "standby-cua-tunnel" /SC ONLOGON /TR "\"$INSTDIR\start-tunnel.bat\""'
-    ${EndIf}
-    ; Start now too
+    ; Start now too (pairing mode until the GUI wizard pairs an agent)
     Exec 'cmd.exe /c start /min "" "$INSTDIR\run-cua.bat"'
-    ${If} $TunnelToken != ""
-      Exec 'cmd.exe /c start /min "" "$INSTDIR\start-tunnel.bat"'
-    ${EndIf}
   ${EndIf}
 
   CreateDirectory "$SMPROGRAMS\standby-cua"
@@ -144,9 +128,11 @@ Section "Uninstall"
   nsExec::ExecToLog 'schtasks /Delete /F /TN "standby-cua-tunnel"'
   nsExec::ExecToLog 'powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $$_.CommandLine -match ''cua-server|run-cua|cloudflared'' } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"'
   RMDir /r "$SMPROGRAMS\standby-cua"
+  ; Program files (always removed)
   Delete "$INSTDIR\cua-server.ps1"
   Delete "$INSTDIR\approve-popup-cua.ps1"
   Delete "$INSTDIR\approve-admin-popup.ps1"
+  Delete "$INSTDIR\approve-dangerous-popup.ps1"
   Delete "$INSTDIR\run-cua.bat"
   Delete "$INSTDIR\stop-cua.bat"
   Delete "$INSTDIR\open-log.bat"
@@ -160,16 +146,26 @@ Section "Uninstall"
   Delete "$INSTDIR\README.md"
   Delete "$INSTDIR\LICENSE"
   Delete "$INSTDIR\SECURITY.md"
-  Delete "$INSTDIR\token.txt"
+  Delete "$INSTDIR\VERSION"
+  Delete "$INSTDIR\docs\TUNNEL-TUTORIAL.md"
+  RMDir "$INSTDIR\docs"
   Delete "$INSTDIR\cloudflared.exe"
-  Delete "$INSTDIR\approved-until-cua.txt"
   Delete "$INSTDIR\Uninstall.exe"
-  ; Keep audit logs unless user says no (silent uninstall keeps them)
+  ; Settings + audit log: ask (silent uninstall keeps them).
   ${IfNot} ${Silent}
-    MessageBox MB_YESNO "Keep audit logs in $INSTDIR?" IDYES keepLogs
+    MessageBox MB_YESNO "Keep your standby-cua settings and audit log in $INSTDIR?$\r$\n$\r$\nYes = keep them (pairing, settings and audit log stay for a future reinstall).$\r$\nNo = delete them too." IDYES keepSettings
+    Delete "$INSTDIR\agents.json"
+    Delete "$INSTDIR\settings.json"
+    Delete "$INSTDIR\pairing.json"
+    Delete "$INSTDIR\queue.json"
+    Delete "$INSTDIR\token.txt"
+    Delete "$INSTDIR\cua-audit.log"
     Delete "$INSTDIR\audit.log"
     Delete "$INSTDIR\audit.log.1"
-    keepLogs:
+    Delete "$INSTDIR\approved-until-cua.txt"
+    Delete "$INSTDIR\admin-*.json"
+    Delete "$INSTDIR\approval-*.json"
+    keepSettings:
   ${EndIf}
   RMDir "$INSTDIR"
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}"

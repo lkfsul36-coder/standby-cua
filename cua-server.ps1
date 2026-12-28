@@ -8,10 +8,13 @@
 # consumes it and Start-Process -Verb RunAs (UAC still the owner). No standing admin.
 # Passwords: the owner types themselves. No Esc kill; chat stop -> session_revoke.
 $ErrorActionPreference = 'Stop'
-$Version = '1.1.0'
+$Version = '0.1.5'
 # Generic config 
-$token = if ($env:CUA_TOKEN) { $env:CUA_TOKEN } else { $env:CUA_TOKEN }
-if (-not $token) { throw 'Set CUA_TOKEN first (local only, never share in chat)' }
+# Pairing mode (default): no token at install. GUI 'Add agent' shows a 6-digit
+# one-time code (10 min, 5 wrong attempts); agent POSTs /pair and receives its
+# own permanent per-agent token (only its SHA256 hash is stored in agents.json).
+# Legacy CUA_TOKEN env is still accepted as agent 'legacy' for back-compat.
+$legacyToken = $env:CUA_TOKEN
 $Port = if ($env:CUA_PORT) { [int]$env:CUA_PORT } else { 18766 }
 $Bind = if ($env:CUA_BIND) { $env:CUA_BIND } else { '127.0.0.1' }
 $ApprovalMinutes = if ($env:CUA_APPROVAL_MINUTES) { [int]$env:CUA_APPROVAL_MINUTES } else { 120 }
@@ -22,11 +25,74 @@ $approveFile = Join-Path $PSScriptRoot 'approved-until-cua.txt'
 $auditFile = Join-Path $PSScriptRoot 'cua-audit.log'
 $adminPendingFile = Join-Path $PSScriptRoot 'admin-pending.json'
 $adminGrantFile = Join-Path $PSScriptRoot 'admin-grant.json'
+
+$agentsFile = Join-Path $PSScriptRoot 'agents.json'
+$settingsFile = Join-Path $PSScriptRoot 'settings.json'
+$pairingFile = Join-Path $PSScriptRoot 'pairing.json'
+$queueFile = Join-Path $PSScriptRoot 'queue.json'
+function Get-Sha256Hex([string]$text) {
+  $sha=[System.Security.Cryptography.SHA256]::Create()
+  return ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($text)))).Replace('-','').ToLower()
+}
+function Read-JsonFile($path,$default) {
+  if (-not (Test-Path $path)) { return $default }
+  try { return (Get-Content $path -Raw | ConvertFrom-Json) } catch { return $default }
+}
+function Write-JsonFile($path,$obj) { (ConvertTo-Json -InputObject $obj -Depth 8) | Set-Content $path -Encoding utf8 }
+function Get-Agents { $a=Read-JsonFile $agentsFile @(); if ($null -eq $a) { return @() }; return @($a) }
+function Save-Agents($agents) { Write-JsonFile $agentsFile @($agents) }
+function Get-Settings {
+  $d=@{ clipboardMode='controller'; auditDays=30;
+    dangerousPatterns=@('Remove-Item[^\r\n]*-Recurse','\brd\s+/s','\brmdir\s+/s','\bdel\s+/[sq]','Format-Volume','Clear-Disk','Initialize-Disk','diskpart','reg\s+(add|delete)','Set-ItemProperty[^\r\n]*HKLM','Stop-Computer','Restart-Computer','shutdown\s','Disable-WindowsOptionalFeature','bcdedit','net\s+user\s+\S+\s+/add','net\s+localgroup\s+administrators\s+\S+\s+/add') }
+  $s=Read-JsonFile $settingsFile $null
+  if ($s) { foreach($k in @($d.Keys)) { if ($null -ne $s.$k) { $d[$k]=$s.$k } } }
+  return $d
+}
+function Test-AgentApproved($agent) {
+  if (-not $agent) { return $false }
+  if ($agent.approvalMode -eq 'forever') { return $true }
+  if ($agent.approvedUntil) { try { return ([datetime]::Parse([string]$agent.approvedUntil).ToUniversalTime() -gt (Get-Date).ToUniversalTime()) } catch { return $false } }
+  return $false
+}
+function Test-AnyApproved { foreach($a in (Get-Agents)) { if (Test-AgentApproved $a) { return $true } }; return (Test-Approved) }
+function Resolve-Agent($headerToken) {
+  if (-not $headerToken) { return $null }
+  if ($legacyToken -and $headerToken -eq $legacyToken) {
+    return [pscustomobject]@{ id='legacy'; name='legacy'; approvalMode='duration'; approvedUntil=$(if(Test-Path $approveFile){(Get-Content $approveFile -Raw).Trim()}else{$null}); adminAlways=$false; dangerousDontAsk=$false }
+  }
+  $hash=Get-Sha256Hex $headerToken
+  foreach($a in (Get-Agents)) { if ($a.tokenHash -eq $hash) { return $a } }
+  return $null
+}
+function Get-Queue { $q=Read-JsonFile $queueFile @(); if ($null -eq $q) { return @() }; return @($q) }
+function Save-Queue($q) { Write-JsonFile $queueFile @($q) }
+function Join-Queue($agentId) {
+  $q=@(Get-Queue | Where-Object { $_.agentId -ne $agentId })
+  $q += [pscustomobject]@{ agentId=$agentId; since=(Get-Date).ToUniversalTime().ToString('o') }
+  Save-Queue $q; return $q
+}
+function Get-ControllerId {
+  # FIFO head among currently-approved agents; expired approvals drop out.
+  $agents=Get-Agents; $q=Get-Queue; $kept=@()
+  foreach($e in $q) {
+    $a=$agents | Where-Object { $_.id -eq $e.agentId } | Select-Object -First 1
+    if ($e.agentId -eq 'legacy') { if (Test-Approved) { $kept += $e } }
+    elseif ($a -and (Test-AgentApproved $a)) { $kept += $e }
+  }
+  if ($kept.Count -ne $q.Count) { Save-Queue $kept }
+  if ($kept.Count -gt 0) { return [string]$kept[0].agentId }
+  return $null
+}
+function Test-Dangerous($cmd) {
+  foreach($pat in @((Get-Settings).dangerousPatterns)) { if ($cmd -match $pat) { return $pat } }
+  return $null
+}
 function Test-Approved {
   if (-not (Test-Path $approveFile)) { return $false }
   try { return ([datetime]::Parse((Get-Content $approveFile -Raw).Trim()).ToUniversalTime() -gt (Get-Date).ToUniversalTime()) } catch { return $false }
 }
 function Audit($tool, $note) {
+  if ($script:currentAgent) { $note = "agent=$($script:currentAgent.name) $note" }
   try {
     if ((Test-Path $auditFile) -and (Get-Item $auditFile).Length -gt 5MB) {
       Move-Item $auditFile ($auditFile + '.1') -Force -ErrorAction SilentlyContinue }
@@ -147,24 +213,59 @@ function Get-Windows {
   [void][PfWin]::EnumWindows($cb,[IntPtr]::Zero)
   return $list
 }
-function Invoke-Tool($name,$a) {
+function Invoke-Tool($name,$a,$agent) {
+  if (-not $agent) { $agent=$script:currentAgent }
   $free = @('session_status','session_request','session_approve_chat','session_revoke')
-  if ($name -notin $free -and -not (Test-Approved)) { throw 'LOCKED: the owner approval required (session_request popup or approve in chat)' }
+  $approved = Test-AgentApproved $agent
+  if ($name -notin $free -and -not $approved) { throw 'LOCKED: owner approval required for this agent (session_request popup showing agent name+purpose, default No)' }
+  # One agent controls the desktop (FIFO queue, user may queue-jump in GUI).
+  # Waiting approved agents: read-only screenshot/window/file/process + shell.
+  $inputTools = @('mouse_move','click','drag','scroll','type_text','key_press','hotkey','window_focus','uia_invoke','open_app','clipboard_set')
+  if ($name -in $inputTools) {
+    $controller = Get-ControllerId
+    if (-not $controller) { [void](Join-Queue $agent.id); $controller = Get-ControllerId }
+    if ($controller -ne $agent.id) { throw "QUEUED: another agent controls the desktop; you may use read-only/screenshot/shell while waiting (controller=$controller)" }
+  }
+  if ($name -in @('clipboard_get','clipboard_set')) {
+    $mode=[string](Get-Settings).clipboardMode
+    if ($mode -eq 'controller' -and (Get-ControllerId) -ne $agent.id) { throw 'CLIPBOARD: only the controlling agent may use the clipboard (owner can change in settings)' }
+    if ($mode -eq 'ask' -and $name -eq 'clipboard_get') { throw 'CLIPBOARD: owner setting requires per-read approval; ask owner to switch clipboard mode or approve in chat' }
+  }
   if ($a -and $a.coord_space -eq 'norm1000') {
     $vs=Get-Screen
     foreach($k in @('x','x1','x2')){ if($null -ne $a.$k){ $a.$k=[int]($vs.X + $a.$k/1000*$vs.Width) } }
     foreach($k in @('y','y1','y2')){ if($null -ne $a.$k){ $a.$k=[int]($vs.Y + $a.$k/1000*$vs.Height) } }
   }
   switch ($name) {
-    'session_status' { return @{ approved=(Test-Approved) } }
+    'session_status' { return @{ approved=(Test-AgentApproved $agent); agent=$agent.name; controller=(Get-ControllerId); queue=@(Get-Queue | ForEach-Object { $_.agentId }) } }
     'session_request' {
-      Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $PSScriptRoot 'approve-popup-cua.ps1'),'-Minutes',$ApprovalMinutes
-      return @{ pending=$true; approved=(Test-Approved); note='popup on the owner PC, default No' } }
+      $purpose=[string]$a.purpose; if (-not $purpose) { $purpose='see and control this PC' }
+      if ($purpose.Length -gt 300) { throw 'purpose cap 300' }
+      $reqFile=Join-Path $PSScriptRoot 'approval-request.json'
+      Write-JsonFile $reqFile @{ agentId=$agent.id; agentName=$agent.name; purpose=$purpose; requested=(Get-Date).ToUniversalTime().ToString('o') }
+      Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $PSScriptRoot 'approve-popup-cua.ps1')
+      return @{ pending=$true; approved=(Test-AgentApproved $agent); note='popup on owner PC shows agent name+purpose and duration choice (30m/2h/8h/forever), default No' } }
     'session_approve_chat' {
-      $until=(Get-Date).AddMinutes($ApprovalMinutes).ToUniversalTime().ToString('o')
-      Set-Content $approveFile $until -Encoding ascii; Audit $name 'chat-approved'
-      return @{ approved=$true; until=$until } }
-    'session_revoke' { Remove-Item $approveFile -Force -ErrorAction SilentlyContinue; Audit $name ''; return @{ approved=$false } }
+      # Owner approved in chat. duration_minutes: 30/120/480, or forever=true.
+      $agents=@(Get-Agents); $found=$false
+      foreach($ag in $agents) { if ($ag.id -eq $agent.id) {
+        if ($a.forever) { $ag | Add-Member -NotePropertyName approvalMode -NotePropertyValue 'forever' -Force; $ag | Add-Member -NotePropertyName approvedUntil -NotePropertyValue $null -Force }
+        else { $mins=if($a.duration_minutes){[int]$a.duration_minutes}else{$ApprovalMinutes}
+          if ($mins -notin @(30,120,480)) { throw 'duration_minutes must be 30, 120 or 480 (or forever=true)' }
+          $ag | Add-Member -NotePropertyName approvalMode -NotePropertyValue 'duration' -Force
+          $ag | Add-Member -NotePropertyName approvedUntil -NotePropertyValue (Get-Date).AddMinutes($mins).ToUniversalTime().ToString('o') -Force }
+        $found=$true } }
+      if ($found) { Save-Agents $agents } else {
+        $until=(Get-Date).AddMinutes($ApprovalMinutes).ToUniversalTime().ToString('o'); Set-Content $approveFile $until -Encoding ascii }
+      [void](Join-Queue $agent.id); Audit $name 'chat-approved'
+      return @{ approved=$true; forever=[bool]$a.forever } }
+    'session_revoke' {
+      $agents=@(Get-Agents)
+      foreach($ag in $agents) { if ($ag.id -eq $agent.id) { $ag | Add-Member -NotePropertyName approvalMode -NotePropertyValue 'none' -Force; $ag | Add-Member -NotePropertyName approvedUntil -NotePropertyValue $null -Force } }
+      Save-Agents $agents
+      Save-Queue @(Get-Queue | Where-Object { $_.agentId -ne $agent.id })
+      if ($agent.id -eq 'legacy') { Remove-Item $approveFile -Force -ErrorAction SilentlyContinue }
+      Audit $name ''; return @{ approved=$false } }
     'screen_info' { $s=Get-Screen; return @{ x=$s.X;y=$s.Y;width=$s.Width;height=$s.Height;
       monitors=@([System.Windows.Forms.Screen]::AllScreens | ForEach-Object { @{x=$_.Bounds.X;y=$_.Bounds.Y;width=$_.Bounds.Width;height=$_.Bounds.Height;primary=$_.Primary} }) } }
     'cursor_pos' { $p=New-Object PfWin+POINT; [void][PfWin]::GetCursorPos([ref]$p); return @{x=$p.X;y=$p.Y} }
@@ -232,7 +333,7 @@ function Invoke-Tool($name,$a) {
     'batch_actions' { $acts=@($a.actions); if ($acts.Count -lt 1 -or $acts.Count -gt 50) { throw 'actions 1-50' }
       $results=@(); foreach($act in $acts){
         if ([string]$act.tool -in @('batch_actions','session_approve_chat','session_request','admin_request','admin_approve_chat','admin_run')) { throw 'nested/session/admin tool not allowed in batch' }
-        $results += @{ tool=[string]$act.tool; result=(Invoke-Tool ([string]$act.tool) $act.arguments) } }
+        $results += @{ tool=[string]$act.tool; result=(Invoke-Tool ([string]$act.tool) $act.arguments $agent) } }
       return @{ results=$results } }
     'wait_for_text' { $timeout=if($a.timeout_ms){[int]$a.timeout_ms}else{10000}
       if ($timeout -lt 0 -or $timeout -gt 60000) { throw 'timeout_ms 0-60000' }
@@ -254,6 +355,27 @@ function Invoke-Tool($name,$a) {
     'shell_run' { $cmd=[string]$a.command
       if (-not $cmd -or $cmd.Length -gt 8000) { throw 'command required, cap 8000' }
       if ($cmd -match '(?i)-verb\s+runas|\brunas\b|\bsudo\b|start-process[^\r\n]*runas') { throw 'elevation blocked in shell_run: use admin_request + admin_run' }
+      $dangerPat = Test-Dangerous $cmd
+      if ($dangerPat -and -not $agent.dangerousDontAsk) {
+        # Extra approval: popup lists ALL command lines in a scrollable box,
+        # Approve-all / No / per-agent don't-ask-again (permanent, settings-revocable).
+        $pendFile=Join-Path $PSScriptRoot 'dangerous-pending.json'
+        $grantFile=Join-Path $PSScriptRoot 'dangerous-grant.json'
+        Remove-Item $grantFile -Force -ErrorAction SilentlyContinue
+        $cmdHash=Get-Sha256Hex $cmd
+        Write-JsonFile $pendFile @{ agentId=$agent.id; agentName=$agent.name; command=$cmd; pattern=$dangerPat; hash=$cmdHash; requested=(Get-Date).ToUniversalTime().ToString('o') }
+        Audit $name "DANGEROUS pending pattern=$dangerPat"
+        Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $PSScriptRoot 'approve-dangerous-popup.ps1')
+        $deadline=(Get-Date).AddSeconds(90); $granted=$false
+        while ((Get-Date) -lt $deadline) {
+          Start-Sleep -Milliseconds 500
+          if (Test-Path $grantFile) { $g=Read-JsonFile $grantFile $null
+            if ($g -and $g.hash -eq $cmdHash) { $granted=[bool]$g.approved; break } }
+        }
+        Remove-Item $pendFile,$grantFile -Force -ErrorAction SilentlyContinue
+        if (-not $granted) { throw 'DANGEROUS command not approved by owner (popup No/timeout)' }
+        Audit $name 'DANGEROUS approved by owner'
+      }
       $timeout=if($a.timeout_ms){[int]$a.timeout_ms}else{30000}
       if ($timeout -lt 1000 -or $timeout -gt 120000) { throw 'timeout_ms 1000-120000' }
       Audit $name $cmd
@@ -320,7 +442,12 @@ function Invoke-Tool($name,$a) {
       Assert-AdminTarget $kind $target
       if (-not $reason -or $reason.Length -gt 500) { throw 'reason required, cap 500' }
       $pending=@{ hash=(Get-TargetHash $kind $target); kind=$kind; target=$target; reason=$reason;
+        agentId=$agent.id; agentName=$agent.name;
         requested=(Get-Date).ToUniversalTime().ToString('o') }
+      if ($agent.adminAlways) {
+        $grant=Write-AdminGrant $kind $target $reason
+        Audit $name "adminAlways setting: granted $kind $target"
+        return @{ pending=$false; granted=$true; hash=$grant.hash; expires=$grant.expires; note='owner setting: this agent admin always allowed (revocable in settings); UAC still owner' } }
       ($pending | ConvertTo-Json -Compress) | Set-Content $adminPendingFile -Encoding utf8
       Audit $name ("$kind $target reason=$reason")
       Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $PSScriptRoot 'approve-admin-popup.ps1')
@@ -350,8 +477,8 @@ function Invoke-Tool($name,$a) {
 }
 $Tools = @(
   @{name='session_status';description='Approval status (no control)';inputSchema=@{type='object';properties=@{}}}
-  @{name='session_request';description='Popup on the owner PC asking approval (default No), 2h if Yes';inputSchema=@{type='object';properties=@{}}}
-  @{name='session_approve_chat';description='the owner approved in the agent chat; unlock 2h';inputSchema=@{type='object';properties=@{}}}
+  @{name='session_request';description='Popup on owner PC showing agent name+purpose, duration 30m/2h/8h/forever, default No';inputSchema=@{type='object';properties=@{purpose=@{type='string'}}}}
+  @{name='session_approve_chat';description='Owner approved in chat; duration_minutes 30/120/480 or forever=true';inputSchema=@{type='object';properties=@{duration_minutes=@{type='integer'};forever=@{type='boolean'}}}}
   @{name='session_revoke';description='Lock immediately';inputSchema=@{type='object';properties=@{}}}
   @{name='screen_info';description='Virtual screen + monitors';inputSchema=@{type='object';properties=@{}}}
   @{name='screenshot';description='JPEG screenshot full/region; scale, quality(default70), max_width(default1280); action tools accept return_screenshot(default true) and coord_space norm1000|pixel';inputSchema=@{type='object';properties=@{x=@{type='integer'};y=@{type='integer'};w=@{type='integer'};h=@{type='integer'};scale=@{type='number'}}}}
@@ -375,7 +502,7 @@ $Tools = @(
   @{name='wait_for_text';description='Poll UIA for exact name in foreground window, server-side';inputSchema=@{type='object';properties=@{text=@{type='string'};timeout_ms=@{type='integer'}};required=@('text')}}
   @{name='wait_for_window';description='Poll for window title containing text, server-side';inputSchema=@{type='object';properties=@{title=@{type='string'};timeout_ms=@{type='integer'}};required=@('title')}}
   @{name='open_app';description='Open absolute path app (approval-gated, audited, no shell)';inputSchema=@{type='object';properties=@{path=@{type='string'}};required=@('path')}}
-  @{name='shell_run';description='NON-ADMIN PowerShell command; timeout_ms cap 120000, output cap 20000, audited; elevation (RunAs/sudo) blocked - use admin flow';inputSchema=@{type='object';properties=@{command=@{type='string'};timeout_ms=@{type='integer'};cwd=@{type='string'}};required=@('command')}}
+  @{name='shell_run';description='NON-ADMIN PowerShell command; dangerous patterns need extra owner approval (scrollable approve-all popup) unless per-agent dont-ask-again; timeout_ms cap 120000, output cap 20000, audited; elevation (RunAs/sudo) blocked - use admin flow';inputSchema=@{type='object';properties=@{command=@{type='string'};timeout_ms=@{type='integer'};cwd=@{type='string'}};required=@('command')}}
   @{name='file_list';description='List directory (max 500)';inputSchema=@{type='object';properties=@{path=@{type='string'}};required=@('path')}}
   @{name='file_read';description='Read text file (max_bytes cap 1000000, binary refused)';inputSchema=@{type='object';properties=@{path=@{type='string'};max_bytes=@{type='integer'}};required=@('path')}}
   @{name='file_write';description='Write/append text file (cap 1000000); Windows/Program Files blocked - admin flow';inputSchema=@{type='object';properties=@{path=@{type='string'};content=@{type='string'};append=@{type='boolean'};create_parent=@{type='boolean'}};required=@('path','content')}}
@@ -386,6 +513,14 @@ $Tools = @(
   @{name='admin_approve_chat';description='the owner approved THIS exact admin target in chat; call with kind+target+hash from admin_request';inputSchema=@{type='object';properties=@{kind=@{type='string'};target=@{type='string'};hash=@{type='string'};reason=@{type='string'}};required=@('kind','target','hash')}}
   @{name='admin_run';description='Consume one-time grant, Start-Process -Verb RunAs (UAC still the owner); no standing admin';inputSchema=@{type='object';properties=@{kind=@{type='string'};target=@{type='string'}};required=@('kind','target')}}
 )
+# Audit retention: text-only, prune lines older than settings.auditDays (default 30).
+try {
+  if (Test-Path $auditFile) {
+    $cutoff=(Get-Date).ToUniversalTime().AddDays(-[int](Get-Settings).auditDays)
+    $kept=@(Get-Content $auditFile | Where-Object { try { [datetime]::Parse(($_ -split ' ')[0]).ToUniversalTime() -gt $cutoff } catch { $true } })
+    Set-Content $auditFile $kept -Encoding utf8
+  }
+} catch {}
 $listener = [System.Net.HttpListener]::new()
 $listener.Prefixes.Add("http://${Bind}:${Port}/")
 $listener.Start()
@@ -396,10 +531,44 @@ while ($listener.IsListening) {
   $req=$ctx.Request; $res=$ctx.Response
   try {
     if ($req.Url.AbsolutePath -eq '/health') {
-      $hb=[Text.Encoding]::UTF8.GetBytes((@{ok=$true;version=$Version;approved=(Test-Approved)} | ConvertTo-Json -Compress))
+      $hb=[Text.Encoding]::UTF8.GetBytes((@{ok=$true;version=$Version;approved=(Test-AnyApproved)} | ConvertTo-Json -Compress))
       $res.ContentType='application/json'; $res.OutputStream.Write($hb,0,$hb.Length); $res.Close(); continue }
-    if ($req.Url.AbsolutePath -ne '/mcp') { $res.StatusCode=404; throw 'POST /mcp only' }
-    if ($req.Headers['X-CUA-Token'] -ne $token) { $res.StatusCode=401; throw 'bad token' }
+    if ($req.Url.AbsolutePath -eq '/pair') {
+      # Exchange 6-digit pairing code (GUI Add agent; 10-min, one-time,
+      # invalid after 5 wrong attempts) for a permanent per-agent token.
+      $pbody=[IO.StreamReader]::new($req.InputStream).ReadToEnd()
+      $pin=$pbody | ConvertFrom-Json
+      $code=[string]$pin.code; $agentName=[string]$pin.agent_name
+      if ($code -notmatch '^\d{6}$') { $res.StatusCode=400; throw 'code must be 6 digits' }
+      if (-not $agentName -or $agentName.Length -gt 60) { $res.StatusCode=400; throw 'agent_name required, cap 60' }
+      $pair=Read-JsonFile $pairingFile $null
+      if (-not $pair) { $res.StatusCode=401; throw 'no pairing code active: owner clicks Add agent in GUI' }
+      if ([datetime]::Parse([string]$pair.expires).ToUniversalTime() -le (Get-Date).ToUniversalTime()) {
+        Remove-Item $pairingFile -Force -ErrorAction SilentlyContinue; $res.StatusCode=401; throw 'pairing code expired (10 min)' }
+      if ((Get-Sha256Hex ($pair.salt + ':' + $code)) -ne $pair.codeHash) {
+        $pair.attempts=[int]$pair.attempts+1
+        if ($pair.attempts -ge 5) { Remove-Item $pairingFile -Force -ErrorAction SilentlyContinue
+          Audit 'pair' "code invalidated after 5 wrong attempts (name=$agentName)"
+          $res.StatusCode=401; throw 'pairing code invalidated after 5 wrong attempts' }
+        Write-JsonFile $pairingFile $pair
+        $res.StatusCode=401; throw "wrong pairing code (attempt $($pair.attempts)/5)" }
+      Remove-Item $pairingFile -Force -ErrorAction SilentlyContinue
+      $rng=[System.Security.Cryptography.RandomNumberGenerator]::Create()
+      $buf=New-Object byte[] 32; $rng.GetBytes($buf)
+      $agentToken=([BitConverter]::ToString($buf)).Replace('-','').ToLower()
+      $agentId=[guid]::NewGuid().ToString('N').Substring(0,12)
+      $agents=@(Get-Agents)
+      $agents += [pscustomobject]@{ id=$agentId; name=$agentName; tokenHash=(Get-Sha256Hex $agentToken);
+        created=(Get-Date).ToUniversalTime().ToString('o'); approvalMode='none'; approvedUntil=$null;
+        adminAlways=$false; dangerousDontAsk=$false }
+      Save-Agents $agents
+      Audit 'pair' "agent paired name=$agentName id=$agentId"
+      $pb=[Text.Encoding]::UTF8.GetBytes((@{ok=$true;agent_id=$agentId;agent_name=$agentName;token=$agentToken;
+        note='store token in secret store; send as X-CUA-Token; still LOCKED until owner approves session_request'} | ConvertTo-Json -Compress))
+      $res.ContentType='application/json'; $res.OutputStream.Write($pb,0,$pb.Length); $res.Close(); continue }
+    if ($req.Url.AbsolutePath -ne '/mcp') { $res.StatusCode=404; throw 'POST /mcp or /pair only' }
+    $script:currentAgent = Resolve-Agent $req.Headers['X-CUA-Token']
+    if (-not $script:currentAgent) { $res.StatusCode=401; throw 'bad token: pair first (GUI Add agent -> 6-digit code -> POST /pair)' }
     $body=[IO.StreamReader]::new($req.InputStream).ReadToEnd()
     $rpc=$body | ConvertFrom-Json
     if ($rpc.method -like 'notifications/*') { $res.StatusCode=202; $res.Close(); continue }
@@ -411,14 +580,14 @@ while ($listener.IsListening) {
         'tools/list' { $result=@{tools=$Tools} }
         'tools/call' {
           $tn=[string]$rpc.params.name; Audit $tn ''
-          $r=Invoke-Tool $tn $rpc.params.arguments
+          $r=Invoke-Tool $tn $rpc.params.arguments $script:currentAgent
           if ($r -is [hashtable] -and $r.ContainsKey('image')) {
             $result=@{content=@(@{type='image';data=$r.image;mimeType=$r.mime},@{type='text';text=($r | Select-Object -ExcludeProperty image | ConvertTo-Json -Compress -Depth 6)})}
           } else {
             $content=@(@{type='text';text=($r | ConvertTo-Json -Compress -Depth 8)})
             $wantShot = $true
             if ($rpc.params.arguments -and $null -ne $rpc.params.arguments.return_screenshot) { $wantShot=[bool]$rpc.params.arguments.return_screenshot }
-            if ($wantShot -and $tn -notin @('session_status','session_request','session_approve_chat','session_revoke','screen_info','cursor_pos','window_list','clipboard_get','uia_tree','shell_run','file_list','file_read','file_write','file_delete','process_list','process_kill','admin_request','admin_approve_chat','admin_run') -and (Test-Approved)) {
+            if ($wantShot -and $tn -notin @('session_status','session_request','session_approve_chat','session_revoke','screen_info','cursor_pos','window_list','clipboard_get','uia_tree','shell_run','file_list','file_read','file_write','file_delete','process_list','process_kill','admin_request','admin_approve_chat','admin_run') -and (Test-AgentApproved $script:currentAgent)) {
               Start-Sleep -Milliseconds 250
               $content += @{type='image';data=(Get-Shot $null $null $null $null $null 70 1280);mimeType='image/jpeg'}
             }

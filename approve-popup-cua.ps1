@@ -1,111 +1,120 @@
-# Approval request: Windows notification (balloon) + tray icon + sound.
-# Click the notification / tray icon to open the approval dialog.
-# Safety unchanged: default No (Enter/Esc/ignore/timeout = No), Yes = unlock.
-param([int]$Minutes = 120, [int]$TimeoutMinutes = 5)
+# Approval request popup: shows agent name + purpose (Q27), duration choice
+# 30m / 2h (default) / 8h / forever (Q22/Q37), default No (Enter/Esc/ignore = No).
+# Reads approval-request.json written by cua-server.ps1 session_request.
+# GUI language follows Windows UI culture (EN/ZH, Q41). Black/white theme.
+param([int]$TimeoutMinutes = 5)
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
+$zh = [System.Globalization.CultureInfo]::CurrentUICulture.Name -like 'zh*'
+function L($en,$zht) { if ($zh) { return $zht } else { return $en } }
+$reqFile = Join-Path $PSScriptRoot 'approval-request.json'
+$agentsFile = Join-Path $PSScriptRoot 'agents.json'
+$queueFile = Join-Path $PSScriptRoot 'queue.json'
 $approveFile = Join-Path $PSScriptRoot 'approved-until-cua.txt'
+$req = $null
+if (Test-Path $reqFile) { try { $req = Get-Content $reqFile -Raw | ConvertFrom-Json } catch {} }
+$agentName = if ($req -and $req.agentName) { [string]$req.agentName } else { 'agent' }
+$purpose = if ($req -and $req.purpose) { [string]$req.purpose } else { L 'see and control this PC' '查看並控制這台電腦' }
 $script:done = $false
-
 function New-DotIcon([System.Drawing.Color]$color) {
   $bmp = New-Object System.Drawing.Bitmap 16,16
   $g = [System.Drawing.Graphics]::FromImage($bmp)
-  $g.SmoothingMode = 'AntiAlias'
   $brush = New-Object System.Drawing.SolidBrush $color
-  $g.FillEllipse($brush, 1, 1, 14, 14)
-  $g.Dispose(); $brush.Dispose()
+  $g.FillEllipse($brush, 1, 1, 14, 14); $g.Dispose(); $brush.Dispose()
   return [System.Drawing.Icon]::FromHandle($bmp.GetHicon())
 }
-
+function Save-Approval([string]$mode,[int]$minutes) {
+  if ($req -and $req.agentId -and $req.agentId -ne 'legacy' -and (Test-Path $agentsFile)) {
+    $agents = @(Get-Content $agentsFile -Raw | ConvertFrom-Json)
+    foreach ($ag in $agents) { if ($ag.id -eq $req.agentId) {
+      $ag | Add-Member -NotePropertyName approvalMode -NotePropertyValue $mode -Force
+      $until = if ($mode -eq 'forever') { $null } else { (Get-Date).AddMinutes($minutes).ToUniversalTime().ToString('o') }
+      $ag | Add-Member -NotePropertyName approvedUntil -NotePropertyValue $until -Force } }
+    ($agents | ConvertTo-Json -Depth 8) | Set-Content $agentsFile -Encoding utf8
+    $q = @(); if (Test-Path $queueFile) { try { $q = @(Get-Content $queueFile -Raw | ConvertFrom-Json) } catch {} }
+    $q = @($q | Where-Object { $_.agentId -ne $req.agentId })
+    $q += [pscustomobject]@{ agentId=$req.agentId; since=(Get-Date).ToUniversalTime().ToString('o') }
+    ($q | ConvertTo-Json -Depth 4) | Set-Content $queueFile -Encoding utf8
+  } else {
+    $until = (Get-Date).AddMinutes($minutes).ToUniversalTime().ToString('o')
+    Set-Content -Path $approveFile -Value $until -Encoding ascii
+  }
+}
 function Show-ApprovalDialog {
   if ($script:done) { return }
   $form = New-Object System.Windows.Forms.Form
-  $form.Text = 'standby-cua - approve the agent?'
-  $form.ClientSize = New-Object System.Drawing.Size 380, 190
-  $form.FormBorderStyle = 'FixedDialog'
-  $form.MaximizeBox = $false; $form.MinimizeBox = $false
-  $form.StartPosition = 'CenterScreen'
-  $form.TopMost = $true
+  $form.Text = 'standby-cua'
+  $form.ClientSize = New-Object System.Drawing.Size 420, 300
+  $form.FormBorderStyle = 'FixedDialog'; $form.MaximizeBox = $false; $form.MinimizeBox = $false
+  $form.StartPosition = 'CenterScreen'; $form.TopMost = $true
   $form.Font = New-Object System.Drawing.Font 'Segoe UI', 10
-
   $label = New-Object System.Windows.Forms.Label
-  $label.Text = "The agent wants to see and control this computer screen (screenshot / mouse / keyboard) for $Minutes minutes.`n`nAllow?"
-  $label.Size = New-Object System.Drawing.Size 340, 80
-  $label.Location = New-Object System.Drawing.Point 20, 18
+  $label.Text = (L "$agentName wants to: $purpose`n`nAllow? You can change or revoke this later in settings." "$agentName 想：$purpose`n`n批准嗎？之後可在設定更改或撤銷。")
+  $label.Size = New-Object System.Drawing.Size 380, 90
+  $label.Location = New-Object System.Drawing.Point 20, 16
   $form.Controls.Add($label)
-
+  $options = @(
+    @{ text=(L '30 minutes' '30 分鐘'); mode='duration'; mins=30 },
+    @{ text=(L '2 hours (default)' '2 小時（預設）'); mode='duration'; mins=120 },
+    @{ text=(L '8 hours' '8 小時'); mode='duration'; mins=480 },
+    @{ text=(L 'Forever (until I revoke in settings)' '永遠（直到我在設定撤銷）'); mode='forever'; mins=0 }
+  )
+  $radios = @(); $y = 112
+  foreach ($o in $options) {
+    $r = New-Object System.Windows.Forms.RadioButton
+    $r.Text = $o.text; $r.Tag = $o; $r.AutoSize = $true
+    $r.Location = New-Object System.Drawing.Point 24, $y
+    if ($o.mins -eq 120) { $r.Checked = $true }
+    $form.Controls.Add($r); $radios += $r; $y += 28
+  }
   $yes = New-Object System.Windows.Forms.Button
-  $yes.Text = 'Yes, allow'
-  $yes.Size = New-Object System.Drawing.Size 130, 38
-  $yes.Location = New-Object System.Drawing.Point 70, 122
+  $yes.Text = L 'Yes, allow' '批准'
+  $yes.Size = New-Object System.Drawing.Size 140, 40
+  $yes.Location = New-Object System.Drawing.Point 70, 240
   $yes.FlatStyle = 'Flat'; $yes.FlatAppearance.BorderSize = 0
-  $yes.BackColor = [System.Drawing.ColorTranslator]::FromHtml('#F6821F')
-  $yes.ForeColor = [System.Drawing.Color]::White
+  $yes.BackColor = [System.Drawing.Color]::Black; $yes.ForeColor = [System.Drawing.Color]::White
   $yes.Font = New-Object System.Drawing.Font 'Segoe UI Semibold', 10
   $yes.DialogResult = [System.Windows.Forms.DialogResult]::Yes
   $form.Controls.Add($yes)
-
   $no = New-Object System.Windows.Forms.Button
-  $no.Text = 'No'
-  $no.Size = New-Object System.Drawing.Size 130, 38
-  $no.Location = New-Object System.Drawing.Point 212, 122
+  $no.Text = L 'No' '拒絕'
+  $no.Size = New-Object System.Drawing.Size 140, 40
+  $no.Location = New-Object System.Drawing.Point 222, 240
   $no.FlatStyle = 'Flat'; $no.FlatAppearance.BorderSize = 0
   $no.Font = New-Object System.Drawing.Font 'Segoe UI Semibold', 10
   $no.DialogResult = [System.Windows.Forms.DialogResult]::No
   $form.Controls.Add($no)
-
-  # Default No: Enter and Esc both refuse.
-  $form.AcceptButton = $no
-  $form.CancelButton = $no
+  $form.AcceptButton = $no; $form.CancelButton = $no
   $form.Add_Shown({ $no.Focus() })
   $r = $form.ShowDialog()
   if ($r -eq [System.Windows.Forms.DialogResult]::Yes) {
-    $until = (Get-Date).AddMinutes($Minutes).ToUniversalTime().ToString('o')
-    Set-Content -Path $approveFile -Value $until -Encoding ascii
+    $sel = $radios | Where-Object { $_.Checked } | Select-Object -First 1
+    Save-Approval $sel.Tag.mode $sel.Tag.mins
   }
   $script:done = $true
   [System.Windows.Forms.Application]::Exit()
 }
-
 $notify = New-Object System.Windows.Forms.NotifyIcon
-$notify.Icon = New-DotIcon ([System.Drawing.Color]::DarkOrange)
-$notify.Text = 'standby-cua: approval requested - click to review'
+$notify.Icon = New-DotIcon ([System.Drawing.Color]::Black)
+$notify.Text = L 'standby-cua: approval requested - click to review' 'standby-cua：有批准請求，點擊查看'
 $notify.Visible = $true
-
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
-$review = $menu.Items.Add('Review approval request...')
+$review = $menu.Items.Add((L 'Review approval request...' '查看批准請求...'))
 $review.Add_Click({ Show-ApprovalDialog })
-$gui = $menu.Items.Add('Open status GUI')
-$gui.Add_Click({
-  Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File',(Join-Path $PSScriptRoot 'gui-cua.ps1')
-})
-$dismiss = $menu.Items.Add('Dismiss (No)')
+$dismiss = $menu.Items.Add((L 'Dismiss (No)' '忽略（拒絕）'))
 $dismiss.Add_Click({ $script:done = $true; [System.Windows.Forms.Application]::Exit() })
 $notify.ContextMenuStrip = $menu
-
 $notify.Add_BalloonTipClicked({ Show-ApprovalDialog })
-$notify.Add_MouseClick({
-  param($sender, $e)
-  if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Left) { Show-ApprovalDialog }
-})
-
-# Sound + Windows notification balloon. Ignoring it = No.
+$notify.Add_MouseClick({ param($sender,$e) if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Left) { Show-ApprovalDialog } })
 try { [System.Media.SystemSounds]::Exclamation.Play() } catch {}
-$notify.ShowBalloonTip(15000, 'standby-cua - approval requested',
-  "Your agent wants screen control for $Minutes minutes. Click to review. No answer = No.",
+$notify.ShowBalloonTip(15000, 'standby-cua',
+  (L "$agentName wants: $purpose. Click to review. No answer = No." "$agentName 想：$purpose。點擊查看，不回應＝拒絕。"),
   [System.Windows.Forms.ToolTipIcon]::Warning)
-
 $deadline = (Get-Date).AddMinutes($TimeoutMinutes)
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 5000
-$timer.Add_Tick({
-  if (-not $script:done -and (Get-Date) -gt $deadline) {
-    $script:done = $true
-    [System.Windows.Forms.Application]::Exit()
-  }
-})
+$timer.Add_Tick({ if (-not $script:done -and (Get-Date) -gt $deadline) { $script:done = $true; [System.Windows.Forms.Application]::Exit() } })
 $timer.Start()
 [System.Windows.Forms.Application]::Run()
-$timer.Stop()
-$notify.Visible = $false
-$notify.Dispose()
+$timer.Stop(); $notify.Visible = $false; $notify.Dispose()
+Remove-Item $reqFile -Force -ErrorAction SilentlyContinue

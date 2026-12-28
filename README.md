@@ -2,7 +2,9 @@
 
 ### Your agent is on standby. Your PC stays locked until you say yes.
 
-**Standby computer-use MCP for Windows** — an AI agent can connect any time, but sees and controls nothing until you approve on your screen (Windows notification + tray icon with sound; click to review, default **No**) or in chat. Full non-admin access after approval; administrator rights are per-target, one-time, and still go through UAC.
+**Standby computer-use MCP for Windows** — an AI agent can connect any time, but sees and controls nothing until you approve on your screen (Windows notification + tray icon with sound; click to review, default **No**) or in chat. The approval popup shows the agent name and purpose, and you choose the duration: 30 minutes, 2 hours, 8 hours, or forever. Full non-admin access after approval; administrator rights are per-target, one-time, and still go through UAC.
+
+Current version: **v0.1.5** (beta). This is an AI-assisted project, and on-device testing on Windows is still pending, so treat the first approved session as a test. The GUI follows your Windows display language (English / Chinese) and uses a black-and-white theme.
 
 [![CI](https://github.com/lkfsul36-coder/standby-cua/actions/workflows/ci.yml/badge.svg)](https://github.com/lkfsul36-coder/standby-cua/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -18,7 +20,7 @@ Most computer-use projects put the agent **on** your PC with its own model, or g
 |---|---|---|---|
 | Where the agent runs | Anywhere (your agent connects in) | On your PC (own VLM) | On your PC |
 | Standby / autostart | ✅ logon standby, watchdog | ❌ launch per task | ❌ launch per task |
-| Owner approval per session | ✅ notification + tray, click to review, default No / chat, 2h expiry | ❌ | ❌ |
+| Owner approval per session | ✅ notification + tray, click to review, default No / chat, 30m/2h/8h/forever | ❌ | ❌ |
 | Admin rights | ✅ per-target one-time grant + UAC | OS-level | OS-level |
 | Shell / files / processes | ✅ non-admin, audited | GUI only | GUI + APIs |
 | Install | PowerShell 5.1 native, no Node/Python | App + model/API | Python env |
@@ -26,37 +28,51 @@ Most computer-use projects put the agent **on** your PC with its own model, or g
 
 *Comparison based on public project descriptions; corrections welcome via issue/PR.*
 
-## 60-second quickstart
+## Quickstart
 
-```bat
-:: 1. Download this repo to C:\standby-cua\
-:: 2. Pick a long random token, give it to your agent via a secret store (never chat/commit)
-:: 3. Run:
-install-autostart.bat
-:: 4. Agent connects: POST http://127.0.0.1:18766/mcp  header X-CUA-Token: <token>
-:: 5. Agent calls session_request -> popup on your screen -> you click Yes (or approve in chat)
-```
+1. Download `standby-cua-setup.exe` (or the MSI) from Releases and install
+   it. The installer has no token fields; installation succeeds with
+   nothing to fill in.
+2. Open the standby-cua GUI. The first-run wizard walks you through
+   autostart, tunnel choice, and adding your first agent.
+3. In the wizard, choose **Add agent**. The GUI shows a 6-digit one-time
+   pairing code (10-minute expiry, invalid after 5 wrong attempts). Give
+   it to your agent; the agent exchanges it at `POST /pair`
+   `{"code": "...", "agent_name": "..."}` for its own permanent
+   per-agent token, stores that token in its secret store, and then
+   sends it as the `X-CUA-Token` header.
+4. The agent calls `session_request` with its name and purpose → popup
+   on your screen → you approve (or approve in chat) and pick a duration
+   of 30 minutes, 2 hours, 8 hours, or forever. Until then the PC stays
+   locked.
 
 ## Remote access: Quick vs Named (stable) tunnel
 
-Run `setup-tunnel.bat`:
+The GUI wizard offers both tunnel options:
 
 | | Quick Tunnel | Named Tunnel + Access (stable, recommended) |
 |---|---|---|
-| URL | `https://*.trycloudflare.com`, changes every run | `https://cua.your-domain.com`, permanent |
-| Account/domain | none | free Cloudflare account + your domain on Cloudflare DNS |
-| Auth | CUA token + approval popup | Cloudflare Access (your email + agent service token) **plus** CUA token + approval popup |
-| Autostart | no | yes, logon standby task |
+| URL | `https://*.trycloudflare.com`, changes every run | `https://cua.example.com` (your domain), permanent |
+| Account/domain | none | Cloudflare account + your domain on Cloudflare DNS |
+| Auth | per-agent pairing token + approval popup | Cloudflare Access (your email + agent service token) **plus** per-agent token + approval popup |
+| Autostart | no | yes, starts at logon, locked |
 
-Named setup (script prints the same guide): Zero Trust → Networks → Tunnels → Create → copy tunnel token into local `token.txt` (gitignored, never share/commit) → Public Hostname `cua.your-domain.com` → `http://127.0.0.1:18766` → Access self-hosted app: Allow your email + **Service Auth** policy for an agent service token. Agent sends headers `CF-Access-Client-Id`, `CF-Access-Client-Secret`, `X-CUA-Token` to `https://cua.your-domain.com/mcp`. Then `setup-tunnel.ps1 -Mode InstallAutostart` for logon standby and `-Mode Health -Hostname cua.your-domain.com` to verify (public 302/401 = Access protecting it). Rotate tunnel/service tokens in the dashboard if leaked.
-
-Remote access, one click: run `setup-tunnel.bat` → **Quick Tunnel** gives an instant `https://*.trycloudflare.com` URL (no account/domain; ephemeral), or **Named tunnel** walks you through your own hostname + Cloudflare Access for daily use. Token + approval popup still gate every session. **Never expose the port directly.**
+Full step-by-step instructions in English and Chinese:
+[docs/TUNNEL-TUTORIAL.md](docs/TUNNEL-TUTORIAL.md). In short, for a named
+tunnel: create the tunnel in Zero Trust → Networks → Tunnels →
+Cloudflared, paste the tunnel token into the GUI wizard (not the
+installer), add public hostname `cua.example.com` → HTTP
+`127.0.0.1:18766`, then protect it with an Access self-hosted app (Allow
+your email + a **Service Auth** policy for the agent's service token).
+The agent sends `CF-Access-Client-Id`, `CF-Access-Client-Secret`, and
+`X-CUA-Token` (its per-agent token from pairing) to
+`https://cua.example.com/mcp`. **Never expose the port directly.**
 
 Tray status: run `tray-cua.ps1` — grey offline, red locked, green approved; right-click to revoke instantly or open the audit log.
 
 Approval notification: a request plays a sound and shows a Windows notification plus a small tray icon — click either to open the approval dialog (Enter/Esc/ignore/timeout = No). Right-click the tray icon for Open status GUI / Dismiss (No). Admin requests notify the same way and still show the exact target + reason.
 
-Status GUI: run `open-gui.bat` (or left-click the tray icon) — a clean WARP-style card with one big status (Offline / Locked standby / Approved), tunnel mode, approval countdown, and Request approval / Revoke / Audit log / Setup tunnel buttons. Black-and-white theme that follows your Windows light/dark setting (toggle in the corner); only the status dot is coloured, auto-refreshes `/health` every 2s, and never reads or shows any token.
+Status GUI: run `open-gui.bat` (or left-click the tray icon) — a clean WARP-style card with one big status (Offline / Locked standby / Approved), tunnel mode, approval countdown, and Request approval / Revoke / Audit log / Setup tunnel buttons. The first-run wizard handles autostart, tunnel setup, and **Add agent** pairing; settings let you change or revoke approvals and agents. The GUI follows your Windows display language (English / Chinese) with a black-and-white theme that follows your Windows light/dark setting; only the status dot is coloured, and it auto-refreshes `/health` every 2s.
 
 <!-- After capture: ![Status GUI](docs/screenshots/gui-status.png) -->
 
@@ -79,9 +95,9 @@ Similar projects prove the demand for tunnel-reachable MCP/computer-use. Checked
 | Platforms | Windows | Win/Linux/macOS | Windows/Linux | Linux/Jetson/macOS/Windows | macOS/Windows |
 | Install | EXE/MSI or zero-install PowerShell 5.1 | Single ~8 MB binary, many package managers | Portable exe / Python stack | Node 22+ (`npx starmux`) | Node 24+ plus Xcode CLT or .NET 8 SDK |
 | Tunnel | ✅ one-click Quick Tunnel + named tunnel/Access guide | ✅ built-in Quick Tunnel | Bring your own HTTPS/tunnel | Bring your own tunnel/proxy | OpenAI Secure MCP Tunnel / Cloudflare |
-| Auth | Token + Access + **per-session owner approval** | Capability URL, per-agent tool gates | OAuth/Bearer, scoped fs, emergency deny | Bearer/OAuth, read-only default mode | Tunnel credentials, approved workspaces |
+| Auth | Per-agent pairing token + Access + **per-session owner approval** | Capability URL, per-agent tool gates | OAuth/Bearer, scoped fs, emergency deny | Bearer/OAuth, read-only default mode | Tunnel credentials, approved workspaces |
 | Standby autostart | ✅ logon + watchdog, **locked by default** | Launch Control Center | Launch Control Center | Daemon (`starmux up`) | Launch per use |
-| Owner popup per session | ✅ default **No**, 2h expiry, tray revoke | Take-control pill during tasks | ❌ (presets/scopes instead) | ❌ (mode switch instead) | ❌ (workspace approval instead) |
+| Owner popup per session | ✅ default **No**, name + purpose, 30m/2h/8h/forever, tray revoke | Take-control pill during tasks | ❌ (presets/scopes instead) | ❌ (mode switch instead) | ❌ (workspace approval instead) |
 | Admin rights | ✅ per-target one-time grant + UAC | OS-level | Preset-scoped | Mode-scoped | Opt-in terminal |
 | Tools | 36 (screen/input/UIA/shell/files/process/admin) | 21 (browser/desktop/PTY/FS) | ~75 (files/shell/UI/browser/Git) | 25+ host tools + gateway | Files/Git/terminal, concurrent jobs |
 | Audit | ✅ local log, rotation | ✅ audit.jsonl | ✅ optional local audit | ✅ activity logs | Receipts |
@@ -94,9 +110,9 @@ And the demand proof at scale: [obsidian-web-mcp](https://github.com/jimprosser/
 
 ```mermaid
 flowchart LR
-    A[Your AI agent] -->|HTTPS + token| T[Tunnel + Access<br/>your hostname]
+    A[Your AI agent] -->|HTTPS + per-agent token| T[Tunnel + Access<br/>your hostname]
     T -->|localhost only| S[standby-cua MCP server<br/>127.0.0.1:18766]
-    S -->|locked by default| G{Owner approved?<br/>popup / chat, 2h}
+    S -->|locked by default| G{Owner approved?<br/>popup / chat, 30m-forever}
     G -->|No| X[Refused]
     G -->|Yes| D[Desktop: screen / mouse / keyboard / UIA]
     G -->|Yes| F[Non-admin shell / files / processes]
@@ -118,31 +134,48 @@ Real captures will be added after first on-device install + approval — no mock
 ## Approval model
 
 - **Standby:** autostart on logon (watchdog restarts the server if it exits), **default locked**.
-- **Session approval:** popup on your PC (default No) or approve in agent chat → unlock for 2 hours (`CUA_APPROVAL_MINUTES`), then auto-lock. Revoke any time (`session_revoke`).
+- **Pairing:** each agent pairs once with a 6-digit one-time code from the GUI (**Add agent**; 10-minute expiry, invalid after 5 wrong attempts) and receives its own permanent per-agent token via `POST /pair`. Pairing identifies the agent; it does not unlock anything. Revoke an agent any time in GUI settings.
+- **Session approval:** `session_request` carries the agent name and purpose; the popup on your PC (default No) or chat approval unlocks for the duration you choose — 30 minutes, 2 hours, 8 hours, or forever — then auto-locks unless you picked forever. Change or revoke approvals any time in settings (`session_revoke` also works).
+- **Queue:** if several approved agents are connected, one controls the desktop at a time and the others wait in a FIFO queue with read-only / screenshot / shell access. You can jump an agent to the front of the queue from the GUI (5-second cooldown).
+- **Clipboard:** by default only the controlling agent can use the clipboard; this is configurable in settings.
 - **Full access except administrator:** shell/files/processes run as your normal user. Elevation attempts inside `shell_run` are blocked.
-- **Admin is per-target, one-time:** `admin_request {kind: app|shell, target, reason}` pops up the exact target + reason (default No). Yes (or chat approval for that exact target) creates a single-use grant, 10-minute expiry, bound to a hash of kind+target. `admin_run` consumes it and launches with `-Verb RunAs` — UAC still asks you. No standing admin.
+- **Dangerous shell commands** need extra approval: a scrollable list shows the commands, with approve-all, and a per-agent "don't ask again" option that is permanent until you revoke it in settings.
+- **Admin is per-target, one-time:** `admin_request {kind: app|shell, target, reason}` pops up the exact target + reason (default No; 5-second cooldown by default). Yes (or chat approval for that exact target) creates a single-use grant, 10-minute expiry, bound to a hash of kind+target. `admin_run` consumes it and launches with `-Verb RunAs` — UAC still asks you. No standing admin.
 - Passwords: you type them yourself; the agent should avoid password screens.
-- Audit log `cua-audit.log` (rotates at 5 MB): every tool call; typed text logged by length only, shell commands logged in full.
+- **Audit:** text-only audit log kept for 30 days; every tool call is recorded, typed text by length only, shell commands in full.
 
 ## Install
 
-**EXE (recommended):** download `standby-cua-setup.exe` from Releases and double-click.
-Per-user install (`%LOCALAPPDATA%\standby-cua`), no admin. Wizard asks CUA token,
-optional Cloudflare Tunnel token, autostart at logon (standby, locked until you approve).
-Silent: `standby-cua-setup.exe /S /CUATOKEN=<token> /TUNNELTOKEN=<token> /AUTOSTART=1`
+Current version: **v0.1.5** (beta; AI-assisted; Windows on-device test
+pending).
 
-**MSI:** `msiexec /i standby-cua.msi /qn CUATOKEN=<token> TUNNELTOKEN=<token>`
+**EXE (recommended):** download `standby-cua-setup.exe` from Releases and
+double-click. Per-user install (`%LOCALAPPDATA%\standby-cua`), no admin.
+The installer has **no token fields** — installation succeeds with nothing
+to fill in. Silent: `standby-cua-setup.exe /S`
 
-**Manual:**
+**MSI:** `msiexec /i standby-cua.msi /qn` — also no token fields.
 
+The installers are **unsigned**, so Windows SmartScreen may warn on first
+run (More info → Run anyway). Before running, compare the file's SHA256
+hash with the SHA256 published on the release page; do not run the
+installer if they differ.
 
-1. Download this repo to one folder, e.g. `C:\standby-cua\`.
-2. Choose a long random token. Give it to your agent through a secret store — never paste it in chat or commit it.
-3. Optional tunnel: copy `start-tunnel.example.bat` to `start-tunnel.bat`, put your tunnel token in `token.txt` (gitignored), point your hostname at `http://127.0.0.1:18766`, and protect it with access control (only you + your agent's service token).
-4. Run `install-autostart.bat`, enter the token. It sets `CUA_TOKEN` (user env), creates logon tasks, and can start now.
-5. Agent connects with header `X-CUA-Token: <token>` to `POST /mcp`; `GET /health` returns version/approval state.
+**After installing**, open the standby-cua GUI. The first-run wizard sets
+up autostart (standby, locked until you approve), the tunnel (Quick
+Tunnel for a trial, or a Named Tunnel — see
+[docs/TUNNEL-TUTORIAL.md](docs/TUNNEL-TUTORIAL.md)), and your first agent
+via **Add agent** pairing. There is no token to invent or type in: the
+agent exchanges the 6-digit pairing code at `POST /pair` for its own
+per-agent token and sends it as the `X-CUA-Token` header to `POST /mcp`.
+`GET /health` returns version/approval state.
 
-Config env vars: `CUA_TOKEN` (required), `CUA_PORT` (18766), `CUA_BIND` (127.0.0.1), `CUA_APPROVAL_MINUTES` (120).
+**Manual:** download this repo to one folder, e.g. `C:\standby-cua\`, run
+`install-autostart.bat` to create the logon tasks, then open the GUI
+(`open-gui.bat`) and use the same first-run wizard for tunnel setup and
+agent pairing.
+
+Optional config env vars: `CUA_PORT` (18766), `CUA_BIND` (127.0.0.1).
 
 ## Tools (36)
 
@@ -162,12 +195,14 @@ Writes/deletes under `Windows\` and `Program Files\` are blocked in the file too
 
 ## 中文說明
 
-**standby-cua**：Windows 待命式 computer-use MCP。Agent 隨時可連，但未經你批准（電腦 popup 預設 No，或聊天批准）看不到也控不了任何東西；批准一次 2 小時，過期自動鎖。原生 PowerShell 5.1，免裝 Node/Python，預設只綁 `127.0.0.1:18766`，請放在你自己的 tunnel + Access 後面（例如 `cua.example.com`），**不要直接暴露上網**。
+**standby-cua**（v0.1.5，beta，AI 輔助開發，Windows 實機測試待完成）：Windows 待命式 computer-use MCP。Agent 隨時可連，但未經你批准（電腦 popup 預設 No，或聊天批准）看不到也控不了任何東西；popup 顯示 agent 名稱和用途，批准時長可選 30 分鐘／2 小時／8 小時／永久，之後可在設定更改或撤銷。原生 PowerShell 5.1，免裝 Node/Python，預設只綁 `127.0.0.1:18766`，請放在你自己的 tunnel + Access 後面（例如 `cua.example.com`），**不要直接暴露上網**。GUI 跟隨 Windows 顯示語言（英文／中文），黑白主題。
 
-- 批准後是**全權限（非管理員）**：截圖/滑鼠/鍵盤/shell/檔案/process。Shell 內的提權（RunAs/sudo）會被封鎖。
-- **管理員逐個請求**：`admin_request` popup 顯示確切 app/shell target + reason，預設 No；Yes 或聊天批准該 target 後得一次性 10 分鐘 grant（綁 hash），`admin_run` 消耗後 RunAs，UAC 仍要你按。無長期管理員。
-- 密碼自己打；審計 log `cua-audit.log`（5MB 輪替，打字只記長度，shell 記 command）。
-- 安裝：下載到同一資料夾 → 定長 token（經 secret store 給 agent，不要貼聊天/commit）→ 需要 tunnel 就複製 `start-tunnel.example.bat` 並把 tunnel token 放 `token.txt` → 跑 `install-autostart.bat`。之後登入自動 standby（watchdog 重啟、single-instance mutex）。
+- 安裝：EXE／MSI 安裝程式沒有 token 欄位，不填也能安裝成功（未簽名，SmartScreen 可能警告；運行前先核對 Release 頁公布的 SHA256）。安裝後打開 GUI，第一次執行精靈設定自動啟動、隧道（Quick Tunnel 試用或 Named Tunnel，見 [docs/TUNNEL-TUTORIAL.md](docs/TUNNEL-TUTORIAL.md)）和 agent 配對。
+- 配對：在 GUI 選 **Add agent** 得到 6 位數一次性配對碼（10 分鐘過期，錯 5 次失效），agent 以 `POST /pair` 換取自己的永久 per-agent token，之後以 `X-CUA-Token` 標頭連接。配對只是識別身份，不會解鎖。
+- 批准後是**全權限（非管理員）**：截圖/滑鼠/鍵盤/shell/檔案/process。Shell 內的提權（RunAs/sudo）會被封鎖。多個 agent 同時連接時只有一個控制桌面，其他在 FIFO 佇列中等待（唯讀／截圖／shell），你可在 GUI 讓某個 agent 插隊（5 秒冷卻）。剪貼簿預設只有控制中的 agent 可用，可在設定更改。
+- 危險 shell 指令需要額外批准：可捲動清單顯示指令，可全部批准；逐個 agent 的「不再詢問」是永久的，可在設定撤銷。
+- **管理員逐個請求**：`admin_request` popup 顯示確切 app/shell target + reason，預設 No（預設 5 秒冷卻）；Yes 或聊天批准該 target 後得一次性 10 分鐘 grant（綁 hash），`admin_run` 消耗後 RunAs，UAC 仍要你按。無長期管理員。
+- 密碼自己打；審計為純文字 log，保留 30 天（打字只記長度，shell 記 command）。
 - 工具共 36 個，見上方英文清單。`Windows\`/`Program Files\` 寫入刪除封鎖，要走管理員流程。
 
 ## FAQ / troubleshooting
@@ -176,9 +211,10 @@ Writes/deletes under `Windows\` and `Program Files\` are blocked in the file too
 **Quick Tunnel URL changed?** Yes — ephemeral by design, new URL each run. Use a named tunnel + Access for a stable hostname.
 **Agent connects but everything is refused?** It's locked: approve the popup (or in chat). Check `GET /health` → `approved`, or the tray icon colour.
 **Popup never appears?** Server must run in your interactive desktop session (the logon task does; a Windows Service would not). Check the audit log.
-**SmartScreen warns on the EXE?** Unsigned installer: More info → Run anyway. Or use the manual PowerShell install — same code, fully readable.
+**SmartScreen warns on the EXE?** The installer is unsigned: first compare its SHA256 with the hash published on the release page, then More info → Run anyway. Or use the manual PowerShell install — same code, fully readable.
 **Clicks don't work in an admin app?** UIPI: a non-admin server can't drive elevated windows. Use the per-target admin flow, or run that app non-elevated.
-**Token leaked?** Change `CUA_TOKEN`, restart the task, revoke approval from the tray. Tunnel token lives only in local `token.txt` (gitignored).
+**Pairing code rejected?** It expires after 10 minutes, works once, and becomes invalid after 5 wrong attempts. Generate a new code with **Add agent** in the GUI.
+**Agent token leaked?** Revoke that agent in GUI settings and pair it again; other agents keep their own tokens. If a tunnel token or Access service-token secret leaked, rotate it in the Cloudflare dashboard (see the [tunnel tutorial](docs/TUNNEL-TUTORIAL.md)).
 **Why PowerShell, not a binary?** Zero install on every Windows 10/11, and you can read every line that can control your PC before trusting it.
 
 If standby-cua saves you from port-forwarding or always-on remote access, a ⭐ helps other CGNAT/dorm-network users find it.

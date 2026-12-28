@@ -12,16 +12,51 @@ are alternatives, not clients; see the note at the end.
 > writing; if a flag is rejected, check that client's `--help`/docs.
 > stdio-only clients need a bridge such as `mcp-remote` (see Generic).
 
+## Pair first, then connect
+
+There is no shared token to copy from the installer. Each agent pairs
+once and gets its own permanent per-agent token:
+
+1. Ask the owner to open the standby-cua GUI, choose **Add agent**, and
+   give you the 6-digit one-time pairing code it shows. The code expires
+   after 10 minutes and becomes invalid after 5 wrong attempts, so use
+   it promptly and do not guess.
+2. Exchange the code for your token (base URL is the tunnel hostname, or
+   `http://127.0.0.1:18766` locally):
+
+   ```http
+   POST https://cua.example.com/pair
+   Content-Type: application/json
+   CF-Access-Client-Id: <service-token-id>
+   CF-Access-Client-Secret: <service-token-secret>
+
+   {"code": "<6-digit-code>", "agent_name": "<your-agent-name>"}
+   ```
+
+   The two `CF-Access-*` headers are only needed behind a Named Tunnel
+   with Cloudflare Access; omit them for a Quick Tunnel or a local
+   connection.
+3. Store the token from the response in your secret store. Never echo it
+   in chat, print it in logs, or commit it. If it is lost or revoked,
+   ask the owner for a new pairing code and pair again.
+4. Connect to the MCP endpoint with the token on every request.
+
 ## What every client needs
 
-- URL: `https://cua.your-domain.com/mcp` (named tunnel) or the Quick Tunnel
+- URL: `https://cua.example.com/mcp` (named tunnel; `example.com` is a
+  placeholder for the owner's domain) or the Quick Tunnel
   `https://<random>.trycloudflare.com/mcp`, or locally
   `http://127.0.0.1:18766/mcp`
 - Headers (placeholders — use your secret store / env vars, never commit):
-  - `X-CUA-Token: <your CUA token>`
+  - `X-CUA-Token: <per-agent-token>` (from pairing, above)
   - Named tunnel + Cloudflare Access only:
     `CF-Access-Client-Id: <service-token-id>` and
     `CF-Access-Client-Secret: <service-token-secret>`
+
+A static MCP config cannot pair by itself: do the `/pair` exchange first
+(with any HTTP tool), then put the returned token into the client config
+below via a secret store or env var where the client supports it, or a
+user-level (never committed project) config file.
 
 ## Copy-paste system prompt (all agents)
 
@@ -31,19 +66,30 @@ Put this in your agent's rules file (`CLAUDE.md`, `.cursor/rules/`,
 ```text
 You can control my Windows PC through the standby-cua MCP server.
 Rules, no exceptions:
-1. First call session_status. If not approved, call session_request and
-   WAIT for me to click Yes on the popup (or approve in chat). Never try
-   to bypass the lock; locked means locked.
-2. After approval, screenshot first, then act. Prefer batch_actions so
+1. If you have no standby-cua token yet, ask me to open the GUI, choose
+   Add agent, and give you the 6-digit pairing code. Exchange it at
+   POST /pair {"code": "...", "agent_name": "<your name>"} for your own
+   per-agent token, store that token in your secret store, and never
+   echo it back. The code expires in 10 minutes; do not guess codes.
+2. First call session_status. If not approved, call session_request
+   with your agent_name and a clear purpose, and WAIT for me to approve
+   on the popup (or in chat). I choose the duration (30m/2h/8h/forever).
+   Never try to bypass the lock; locked means locked. If another agent
+   is controlling the desktop you may be queued (read-only/screenshot/
+   shell only) until it is your turn.
+3. After approval, screenshot first, then act. Prefer batch_actions so
    each round trip returns a fresh screenshot (act -> see loop).
-3. Passwords, OTPs and payment details: I type them myself. Stop at
+4. Passwords, OTPs and payment details: I type them myself. Stop at
    those screens and hand over; never ask me to paste secrets in chat.
-4. Admin/elevated actions need a separate admin_request with the exact
+5. Dangerous shell commands need my extra approval from the popup list;
+   wait for it instead of working around it.
+6. Admin/elevated actions need a separate admin_request with the exact
    target and reason; wait for my one-time approval + UAC. No standing
    admin, no elevation tricks.
-5. If I say stop, immediately call session_revoke and stop acting.
-6. Approval expires after 2 hours; re-request instead of retrying.
-7. Report what you did; everything is audit-logged on my PC anyway.
+7. If I say stop, immediately call session_revoke and stop acting.
+8. When approval expires, re-request with session_request instead of
+   retrying refused calls.
+9. Report what you did; everything is audit-logged on my PC anyway.
 ```
 
 ## Per-agent config
@@ -55,8 +101,8 @@ system prompt into the agent's instructions.
 
 ### Claude Code
 ```bash
-claude mcp add --transport http --scope user standby-cua https://cua.your-domain.com/mcp \
-  --header "X-CUA-Token: <token>" \
+claude mcp add --transport http --scope user standby-cua https://cua.example.com/mcp \
+  --header "X-CUA-Token: <per-agent-token>" \
   --header "CF-Access-Client-Id: <id>" \
   --header "CF-Access-Client-Secret: <secret>"
 claude mcp list   # add does not test the token
@@ -66,8 +112,8 @@ Rules file: `CLAUDE.md`.
 ### Cursor (`~/.cursor/mcp.json`, user scope — tokens must not go in a committed project file)
 ```json
 { "mcpServers": { "standby-cua": {
-  "url": "https://cua.your-domain.com/mcp",
-  "headers": { "X-CUA-Token": "<token>",
+  "url": "https://cua.example.com/mcp",
+  "headers": { "X-CUA-Token": "<per-agent-token>",
                "CF-Access-Client-Id": "<id>",
                "CF-Access-Client-Secret": "<secret>" } } } }
 ```
@@ -77,8 +123,8 @@ Same as Cursor but the URL field is `serverUrl` in classic Windsurf
 (newer builds also accept `url`):
 ```json
 { "mcpServers": { "standby-cua": {
-  "serverUrl": "https://cua.your-domain.com/mcp",
-  "headers": { "X-CUA-Token": "<token>",
+  "serverUrl": "https://cua.example.com/mcp",
+  "headers": { "X-CUA-Token": "<per-agent-token>",
                "CF-Access-Client-Id": "<id>",
                "CF-Access-Client-Secret": "<secret>" } } } }
 ```
@@ -87,8 +133,8 @@ Same as Cursor but the URL field is `serverUrl` in classic Windsurf
 Note camelCase `streamableHttp`:
 ```json
 { "mcpServers": { "standby-cua": {
-  "url": "https://cua.your-domain.com/mcp", "type": "streamableHttp",
-  "headers": { "X-CUA-Token": "<token>",
+  "url": "https://cua.example.com/mcp", "type": "streamableHttp",
+  "headers": { "X-CUA-Token": "<per-agent-token>",
                "CF-Access-Client-Id": "<id>",
                "CF-Access-Client-Secret": "<secret>" } } } }
 ```
@@ -97,8 +143,8 @@ Note camelCase `streamableHttp`:
 Note hyphenated `streamable-http` (different from Cline):
 ```json
 { "mcpServers": { "standby-cua": {
-  "url": "https://cua.your-domain.com/mcp", "type": "streamable-http",
-  "headers": { "X-CUA-Token": "<token>",
+  "url": "https://cua.example.com/mcp", "type": "streamable-http",
+  "headers": { "X-CUA-Token": "<per-agent-token>",
                "CF-Access-Client-Id": "<id>",
                "CF-Access-Client-Secret": "<secret>" } } } }
 ```
@@ -108,16 +154,16 @@ ChatGPT web does not read local Codex config; Codex CLI / IDE / desktop do.
 Use env vars for secrets where possible:
 ```toml
 [mcp_servers.standby-cua]
-url = "https://cua.your-domain.com/mcp"
-http_headers = { "X-CUA-Token" = "<token>", "CF-Access-Client-Id" = "<id>", "CF-Access-Client-Secret" = "<secret>" }
+url = "https://cua.example.com/mcp"
+http_headers = { "X-CUA-Token" = "<per-agent-token>", "CF-Access-Client-Id" = "<id>", "CF-Access-Client-Secret" = "<secret>" }
 ```
 
 ### Gemini CLI (`~/.gemini/settings.json`)
 Use `httpUrl` — plain `url` is SSE-only in Gemini CLI:
 ```json
 { "mcpServers": { "standby-cua": {
-  "httpUrl": "https://cua.your-domain.com/mcp",
-  "headers": { "X-CUA-Token": "<token>",
+  "httpUrl": "https://cua.example.com/mcp",
+  "headers": { "X-CUA-Token": "<per-agent-token>",
                "CF-Access-Client-Id": "<id>",
                "CF-Access-Client-Secret": "<secret>" } } } }
 ```
@@ -126,7 +172,7 @@ Use `httpUrl` — plain `url` is SSE-only in Gemini CLI:
 `config.toml`:
 ```toml
 [mcp]
-shttp_servers = ["https://cua.your-domain.com/mcp"]
+shttp_servers = ["https://cua.example.com/mcp"]
 ```
 Header support varies by version; if custom headers are unavailable in
 your build, use the stdio bridge below or a local-only endpoint.
@@ -135,8 +181,8 @@ your build, use the stdio bridge below or a local-only endpoint.
 ```json
 { "mcpServers": { "standby-cua": {
   "command": "npx", "args": ["-y", "mcp-remote",
-    "https://cua.your-domain.com/mcp",
-    "--header", "X-CUA-Token: <token>",
+    "https://cua.example.com/mcp",
+    "--header", "X-CUA-Token: <per-agent-token>",
     "--header", "CF-Access-Client-Id: <id>",
     "--header", "CF-Access-Client-Secret: <secret>"] } } }
 ```
