@@ -1,3 +1,7 @@
+## 0.3.18
+- Esc human takeover: owner presses Esc while an agent is approved -> AI pauses instantly (input/shell/file-write/admin/guide acting tools return PAUSED; screenshot/session_status observation still works), pill shows "paused — you have control" and a clickable "Hand back to AI" button appears under it; clicking it resumes. Esc sent by the AI itself is ignored (700ms guard). Pause clears on revoke/lock/fresh approval; session_status reports paused. Overlay is click-through everywhere except the button (WM_NCHITTEST), NOACTIVATE so it never steals focus.
+- Orange AI cursor smaller (ring r16->r10, arrow ~30px->~19px tall).
+
 ## 0.3.17
 - Orange frame/cursor overlay persists for the whole approval: it re-asserts topmost+visible twice a second and fully repaints once a second (other topmost windows/focus changes used to bury it with no way back), and it no longer destroys itself on a transient state-file read failure (control.json is rewritten on every tool call; a read landing mid-rename made the frame vanish). It now goes away only after ~3s of explicitly inactive state (revoke/lock/approval expiry, checked against agents.json).
 - Overlay appears immediately on approval (dialog/chat) and any approved call including session_status polling re-asserts it, so switching to Control shows the frame without waiting for a tool call.

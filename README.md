@@ -137,6 +137,8 @@ two tools. Guide mode is approval-gated like screenshot, works on
 Windows, Linux and macOS, respects the multi-agent queue, and is
 written to the audit log.
 
+**Esc = human takeover:** while an agent is approved, press **Esc** any time to pause the AI instantly and take the computer back — acting tools return `PAUSED`, the pill shows "paused — you have control", and a **Hand back to AI** button appears under it. Click it when you are ready for the AI to continue. (Esc sent by the AI itself does not trigger the pause.)
+
 The same orange frame + orange AI cursor also show whenever an agent is
 approved and controlling, so you can always see at a glance that the AI
 is in; they disappear the moment you lock/revoke or approval expires.

@@ -80,6 +80,7 @@ fn revoke(id: &str) {
         .into_iter().filter(|e| e["agentId"] != id).collect();
     write_json("queue.json", &json!(q));
     write_json("control.json", &json!({"active": false}));
+    write_json("pause.json", &json!({"paused": false}));
 }
 
 #[tauri::command]

@@ -23,6 +23,12 @@ static LOCK: Mutex<()> = Mutex::new(());
 const FREE: &[&str] = &["session_status","session_request","session_approve_chat","session_revoke","guide_status"];
 const GUIDE_ALLOWED: &[&str] = &["session_status","session_request","session_approve_chat","session_revoke","guide_status","guide_show","guide_next","guide_close","screenshot","window_screenshot","screen_info","cursor_pos","window_list","wait"];
 const INPUT: &[&str] = &["mouse_move","click","drag","scroll","type_text","key_press","hotkey","window_focus","uia_invoke","batch_actions"];
+/// Owner Esc takeover pause blocks every acting tool; observation
+/// (screenshot/session_status/window_list/uia_tree/file_read) stays allowed.
+const PAUSE_BLOCKED: &[&str] = &["mouse_move","click","drag","scroll","type_text","key_press","hotkey",
+    "window_focus","uia_invoke","batch_actions","open_app","shell_run","file_write","file_delete",
+    "process_kill","clipboard_set","admin_request","admin_run","guide_show","guide_next","guide_close"];
+fn paused() -> bool { read_json("pause.json", json!({}))["paused"] == true }
 
 fn home() -> PathBuf {
     if let Ok(h) = std::env::var("CUA_HOME") { return PathBuf::from(h); }
@@ -103,6 +109,7 @@ fn controller() -> Option<String> {
     } None
 }
 fn set_approval(id: &str, minutes: Option<i64>, forever: bool, mode: Option<&str>) {
+    write_json("pause.json", &json!({"paused": false})); // fresh approval = handed back
     if id == "legacy" { write_json("legacy-approved.json", &json!({"until": if forever { Value::Null } else { json!(iso(now_s() + minutes.unwrap_or(120)*60)) }, "forever": forever})); return; }
     let mut list = agents();
     for a in &mut list { if a["id"] == id {
@@ -117,6 +124,7 @@ fn revoke(id: &str) {
     else { let mut list = agents(); for a in &mut list { if a["id"] == id { a["approvalMode"] = json!("none"); a["approvedUntil"] = Value::Null; } } write_json("agents.json", &json!(list)); }
     let q: Vec<Value> = queue().into_iter().filter(|e| e["agentId"] != id).collect();
     write_json("queue.json", &json!(q)); write_json("control.json", &json!({"active": false}));
+    write_json("pause.json", &json!({"paused": false}));
 }
 fn tunnel_info() -> Value {
     let t = read_json("tunnel.json", Value::Null);
@@ -473,6 +481,9 @@ fn call_tool(name: &str, a: &Value, agent: &Value) -> Result<Value, String> {
     if !FREE.contains(&name) && !approved(agent) {
         return Err("LOCKED: owner approval required for this agent (session_request dialog showing agent name+purpose, default No)".into());
     }
+    if paused() && PAUSE_BLOCKED.contains(&name) {
+        return Err("PAUSED: owner pressed Esc and took over the computer. Do not act or retry rapidly; poll session_status (paused field) and wait until the owner clicks 'Hand back to AI'. Observation tools still work.".into());
+    }
     if mode_of(agent) == "guide" && !GUIDE_ALLOWED.contains(&name) {
         return Err(format!("GUIDE MODE: this agent is Guide only (AI points, owner clicks); {name} is blocked. Owner can switch it to Control mode in settings/GUI."));
     }
@@ -500,7 +511,7 @@ fn call_tool(name: &str, a: &Value, agent: &Value) -> Result<Value, String> {
         }
     }
     match name {
-        "session_status" => Ok(json!({"approved": approved(agent), "agent": agent["name"], "mode": mode_of(agent),
+        "session_status" => Ok(json!({"approved": approved(agent), "paused": paused(), "agent": agent["name"], "mode": mode_of(agent),
             "platform": std::env::consts::OS, "controller": controller(),
             "queue": queue().iter().map(|e| e["agentId"].clone()).collect::<Vec<_>>(), "tunnel": tunnel_info()})),
         "session_request" => {

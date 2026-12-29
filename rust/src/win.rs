@@ -45,6 +45,7 @@ const NULL: H = std::ptr::null_mut();
     fn SetWindowPos(h: H, after: H, x: i32, y: i32, w: i32, ht: i32, flags: u32) -> i32;
     fn GetClientRect(h: H, r: *mut Rect) -> i32;
     fn MessageBeep(ty: u32) -> i32; fn UpdateWindow(h: H) -> i32;
+    fn GetAsyncKeyState(vk: i32) -> i16; fn LoadCursorW(inst: H, name: usize) -> H;
 }
 #[link(name = "gdi32")] extern "system" {
     fn CreateCompatibleDC(dc: H) -> H; fn CreateCompatibleBitmap(dc: H, w: i32, h: i32) -> H;
@@ -317,7 +318,20 @@ pub fn vk_for(key: &str) -> Result<u16, String> {
     };
     Ok(vk)
 }
-pub fn key(vk: u16, up: bool) -> Result<(), String> { send(&[key_in(vk, 0, if up { 0x0002 } else { 0 })]) }
+pub fn key(vk: u16, up: bool) -> Result<(), String> {
+    // AI-sent Esc must not trigger the owner's Esc takeover pause.
+    if vk == 0x1B { AI_ESC_AT.store(now_ms(), Ordering::Relaxed); }
+    send(&[key_in(vk, 0, if up { 0x0002 } else { 0 })])
+}
+static AI_ESC_AT: AtomicU64 = AtomicU64::new(0);
+static PAUSED: AtomicBool = AtomicBool::new(false);
+static BTN: [AtomicI64; 4] = [AtomicI64::new(0), AtomicI64::new(0), AtomicI64::new(0), AtomicI64::new(0)];
+fn now_ms() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0) }
+fn set_paused(paused: bool) {
+    PAUSED.store(paused, Ordering::Relaxed);
+    crate::write_json("pause.json", &json!({"paused": paused, "since": crate::iso(crate::now_s())}));
+    crate::audit(if paused { "esc_pause" } else { "hand_back" }, "owner", None);
+}
 
 // ---------- windows ----------
 fn process_name(pid: u32) -> String {
@@ -639,11 +653,14 @@ fn overlay_loop() {
         let class = wide("standby-cua-overlay");
         let wc = WndClassEx { size: std::mem::size_of::<WndClassEx>() as u32, style: 0,
             proc_: overlay_proc as H, cls_extra: 0, wnd_extra: 0, inst: GetModuleHandleW(std::ptr::null()),
-            icon: NULL, cursor: NULL, bg: NULL, menu: std::ptr::null(), class: class.as_ptr(), icon_sm: NULL };
+            icon: NULL, cursor: LoadCursorW(NULL, 32512), bg: NULL, // IDC_ARROW
+            menu: std::ptr::null(), class: class.as_ptr(), icon_sm: NULL };
         RegisterClassExW(&wc);
         let (sx, sy, sw, sh, _) = screen();
-        // WS_POPUP | WS_VISIBLE; layered + topmost + toolwindow + transparent (click-through)
-        let hwnd = CreateWindowExW(0x00080000 | 0x00000008 | 0x00000080 | 0x00000020,
+        // WS_POPUP | WS_VISIBLE; layered + topmost + toolwindow + NOACTIVATE.
+        // No WS_EX_TRANSPARENT: WM_NCHITTEST passes clicks through everywhere
+        // except the paused "Hand back to AI" button.
+        let hwnd = CreateWindowExW(0x00080000 | 0x00000008 | 0x00000080 | 0x08000000,
             class.as_ptr(), wide("standby-cua").as_ptr(), 0x80000000 | 0x10000000,
             sx as i32, sy as i32, sw as i32, sh as i32, NULL, NULL, GetModuleHandleW(std::ptr::null()), NULL);
         if hwnd.is_null() {
@@ -667,6 +684,18 @@ extern "system" fn overlay_proc(hwnd: H, message: u32, w: usize, l: isize) -> is
                 static LAST: [AtomicI64; 2] = [AtomicI64::new(-9999), AtomicI64::new(-9999)];
                 static STATE_HASH: AtomicU64 = AtomicU64::new(0);
                 let tick = TICK.fetch_add(1, Ordering::Relaxed);
+                { // Owner Esc = human takeover pause (edge-triggered, ~30fps).
+                  // AI-sent Esc is ignored for 700ms (see key()).
+                    static ESC_DOWN: AtomicBool = AtomicBool::new(false);
+                    let down = GetAsyncKeyState(0x1B) as u16 & 0x8000 != 0;
+                    if down && !ESC_DOWN.swap(true, Ordering::Relaxed)
+                        && !PAUSED.load(Ordering::Relaxed)
+                        && now_ms().saturating_sub(AI_ESC_AT.load(Ordering::Relaxed)) > 700 {
+                        set_paused(true);
+                        InvalidateRect(hwnd, std::ptr::null(), 0);
+                    }
+                    if !down { ESC_DOWN.store(false, Ordering::Relaxed); }
+                }
                 if tick % 15 == 0 { // ~2x/s: persist topmost/visible, check state
                     static INACTIVE: AtomicU64 = AtomicU64::new(0);
                     // Re-assert topmost + visible every check: other topmost
@@ -701,7 +730,9 @@ extern "system" fn overlay_proc(hwnd: H, message: u32, w: usize, l: isize) -> is
                     else if explicit_inactive && INACTIVE.fetch_add(1, Ordering::Relaxed) + 1 >= 6 {
                         DestroyWindow(hwnd); return 0;
                     }
-                    let h = format!("{:?}{:?}{:?}", guide, prog, control).bytes().fold(1469598103934665603u64, |a, b| (a ^ b as u64).wrapping_mul(1099511628211));
+                    let pause = read_home_json_opt("pause.json");
+                    if let Some(p) = &pause { PAUSED.store(p["paused"] == true, Ordering::Relaxed); }
+                    let h = format!("{:?}{:?}{:?}{:?}", guide, prog, control, pause).bytes().fold(1469598103934665603u64, |a, b| (a ^ b as u64).wrapping_mul(1099511628211));
                     if STATE_HASH.swap(h, Ordering::Relaxed) != h { InvalidateRect(hwnd, std::ptr::null(), 0); }
                 }
                 let (cx, cy) = cursor();
@@ -712,6 +743,25 @@ extern "system" fn overlay_proc(hwnd: H, message: u32, w: usize, l: isize) -> is
                                    r: (lx.max(cx) - sx + 72) as i32, b: (ly.max(cy) - sy + 84) as i32 };
                     LAST[0].store(cx, Ordering::Relaxed); LAST[1].store(cy, Ordering::Relaxed);
                     InvalidateRect(hwnd, &r, 1);
+                }
+                0
+            }
+            0x0084 => { // WM_NCHITTEST: click-through except Hand-back button
+                if !PAUSED.load(Ordering::Relaxed) { return -1; } // HTTRANSPARENT
+                let (x, y) = ((l & 0xFFFF) as i16 as i64, ((l >> 16) & 0xFFFF) as i16 as i64);
+                let mut wr = Rect::default(); GetWindowRect(hwnd, &mut wr);
+                let (cx, cy) = (x - wr.l as i64, y - wr.t as i64);
+                if cx >= BTN[0].load(Ordering::Relaxed) && cx < BTN[2].load(Ordering::Relaxed)
+                    && cy >= BTN[1].load(Ordering::Relaxed) && cy < BTN[3].load(Ordering::Relaxed) { 1 } else { -1 }
+            }
+            0x0201 => { // WM_LBUTTONDOWN (client coords): Hand back to AI
+                if PAUSED.load(Ordering::Relaxed) {
+                    let (x, y) = ((l & 0xFFFF) as i16 as i64, ((l >> 16) & 0xFFFF) as i16 as i64);
+                    if x >= BTN[0].load(Ordering::Relaxed) && x < BTN[2].load(Ordering::Relaxed)
+                        && y >= BTN[1].load(Ordering::Relaxed) && y < BTN[3].load(Ordering::Relaxed) {
+                        set_paused(false);
+                        InvalidateRect(hwnd, std::ptr::null(), 0);
+                    }
                 }
                 0
             }
@@ -757,8 +807,10 @@ extern "system" fn overlay_proc(hwnd: H, message: u32, w: usize, l: isize) -> is
                     let control = read_home_json("control.json");
                     let agent = control["agent"].as_str().unwrap_or("AI");
                     let mode = control["mode"].as_str().unwrap_or("control");
-                    let label = format!("● {agent} · {mode}");
-                    let pw = 300.min(client.r - 40);
+                    let paused = read_home_json("pause.json")["paused"] == true;
+                    let label = if paused { format!("⏸ {agent} paused — you have control") }
+                                else { format!("● {agent} · {mode} · Esc = pause") };
+                    let pw = (if paused { 460 } else { 380 }).min(client.r - 40);
                     let mut pill = Rect { l: (client.r - pw) / 2, t: 14, r: (client.r + pw) / 2, b: 54 };
                     let brush = CreateSolidBrush(0x00007FFF);
                     FillRect(dc, &pill, brush); DeleteObject(brush);
@@ -768,18 +820,32 @@ extern "system" fn overlay_proc(hwnd: H, message: u32, w: usize, l: isize) -> is
                     let t = wide(&label);
                     DrawTextW(dc, t.as_ptr(), -1, &mut pill, 0x0001 | 0x0004 | 0x0020); // CENTER|VCENTER|SINGLELINE
                     SelectObject(dc, old_font); DeleteObject(font);
+                    if paused { // Hand back to AI button (only clickable spot)
+                        let bw = 280.min(client.r - 40);
+                        let mut btn = Rect { l: (client.r - bw) / 2, t: 66, r: (client.r + bw) / 2, b: 118 };
+                        BTN[0].store(btn.l as i64, Ordering::Relaxed); BTN[1].store(btn.t as i64, Ordering::Relaxed);
+                        BTN[2].store(btn.r as i64, Ordering::Relaxed); BTN[3].store(btn.b as i64, Ordering::Relaxed);
+                        let brush = CreateSolidBrush(0x00FFFFFF);
+                        FillRect(dc, &btn, brush); DeleteObject(brush);
+                        let font = CreateFontW(-22, 0, 0, 0, 700, 0, 0, 0, 0, 0, 0, 0, 0, wide("Segoe UI").as_ptr());
+                        let old_font = SelectObject(dc, font);
+                        SetTextColor(dc, 0x00007FFF); SetBkMode(dc, 1);
+                        let t = wide("▶  Hand back to AI");
+                        DrawTextW(dc, t.as_ptr(), -1, &mut btn, 0x0001 | 0x0004 | 0x0020);
+                        SelectObject(dc, old_font); DeleteObject(font);
+                    } else { for b in &BTN { b.store(0, Ordering::Relaxed); } }
                     let (cx, cy) = cursor();
                     let (px, py) = ((cx - sx) as i32, (cy - sy) as i32);
-                    let ring_pen = CreatePen(0, 3, 0x00007FFF);
+                    let ring_pen = CreatePen(0, 2, 0x00007FFF);
                     let op = SelectObject(dc, ring_pen);
-                    Ellipse(dc, px - 16, py - 16, px + 16, py + 16);
+                    Ellipse(dc, px - 10, py - 10, px + 10, py + 10);
                     let fill = CreateSolidBrush(0x00007FFF);
                     let ob = SelectObject(dc, fill);
-                    let white = CreatePen(0, 2, 0x00FFFFFF);
+                    let white = CreatePen(0, 1, 0x00FFFFFF);
                     let op2 = SelectObject(dc, white);
-                    let pts = [Point{x:px,y:py}, Point{x:px,y:py+30}, Point{x:px+9,y:py+22},
-                               Point{x:px+14,y:py+36}, Point{x:px+20,y:py+33}, Point{x:px+15,y:py+20},
-                               Point{x:px+26,y:py+20}];
+                    let pts = [Point{x:px,y:py}, Point{x:px,y:py+19}, Point{x:px+6,y:py+14},
+                               Point{x:px+9,y:py+23}, Point{x:px+13,y:py+21}, Point{x:px+10,y:py+13},
+                               Point{x:px+16,y:py+13}];
                     Polygon(dc, pts.as_ptr(), pts.len() as i32);
                     SelectObject(dc, op2); DeleteObject(white);
                     SelectObject(dc, ob); DeleteObject(fill);
