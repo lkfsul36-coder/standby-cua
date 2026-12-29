@@ -4,7 +4,7 @@
      No tokens at install: install succeeds with none, and setup happens
      after install in the GUI first-run wizard (pairing code + tunnel). -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="standby-cua" Manufacturer="Ethanforyou" Version="0.2.1.0"
+  <Package Name="standby-cua" Manufacturer="Ethanforyou" Version="0.2.2.0"
            UpgradeCode="8F4B2C1A-7D3E-4A5B-9C6D-1E2F3A4B5C6D" Scope="perUser">
     <Icon Id="AppIcon" SourceFile="..\assets\logo.ico" />
     <Property Id="ARPPRODUCTICON" Value="AppIcon" />

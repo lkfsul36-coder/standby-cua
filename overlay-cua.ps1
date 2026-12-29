@@ -25,6 +25,21 @@ public class OverlayWin {
 }
 '@
 $Orange = [System.Drawing.Color]::FromArgb(249,115,22)
+
+function Set-RoundedRegion($ctrl,[int]$radius) {
+  if ($ctrl.Width -le 0 -or $ctrl.Height -le 0) { return }
+  $path = New-Object System.Drawing.Drawing2D.GraphicsPath; $d = $radius * 2
+  $path.AddArc(0,0,$d,$d,180,90); $path.AddArc($ctrl.Width-$d,0,$d,$d,270,90)
+  $path.AddArc($ctrl.Width-$d,$ctrl.Height-$d,$d,$d,0,90); $path.AddArc(0,$ctrl.Height-$d,$d,$d,90,90)
+  $path.CloseFigure(); $ctrl.Region = New-Object System.Drawing.Region $path
+}
+function Style-Pill($b,[bool]$primary) {
+  $b.FlatStyle='Flat'; $b.FlatAppearance.BorderSize=0; $b.Cursor='Hand'
+  $b.Font = New-Object System.Drawing.Font 'Segoe UI Semibold', 10
+  if ($primary) { $b.BackColor=$Orange; $b.ForeColor=[System.Drawing.Color]::White }
+  else { $b.BackColor=[System.Drawing.Color]::FromArgb(31,41,55); $b.ForeColor=[System.Drawing.Color]::White }
+  $b.Add_Resize({ Set-RoundedRegion $b ([int]($b.Height/2)) }.GetNewClosure())
+}
 $guideFile = Join-Path $PSScriptRoot 'guide.json'
 $progressFile = Join-Path $PSScriptRoot 'guide-progress.json'
 $commandFile = Join-Path $PSScriptRoot 'guide-command.json'
@@ -59,6 +74,7 @@ if ($Mode -eq 'control') {
   $form.Add_Paint({
     $g = $_.Graphics
     $pen = New-Object System.Drawing.Pen $Orange, 5
+    $g.SmoothingMode='AntiAlias'
     $g.DrawRectangle($pen, 2, 2, $form.Width - 5, $form.Height - 5)
     $pen.Dispose()
     # orange AI cursor ring + arrow near the real pointer
@@ -74,7 +90,7 @@ if ($Mode -eq 'control') {
     $text = "AI controlling: $agentName"
     $size = $g.MeasureString($text, $font)
     $px = [int](($form.Width - $size.Width) / 2)
-    $g.FillRectangle($brush, $px - 8, 8, [int]$size.Width + 16, 26)
+    $pill = New-Object System.Drawing.Drawing2D.GraphicsPath; $pw=[int]$size.Width+24; $pill.AddArc($px-12,8,26,26,90,180); $pill.AddArc($px-12+$pw-26,8,26,26,270,180); $pill.CloseFigure(); $g.FillPath($brush,$pill); $pill.Dispose()
     $g.DrawString($text, $font, [System.Drawing.Brushes]::White, $px, 11)
     $pen2.Dispose(); $brush.Dispose(); $font.Dispose()
   })
@@ -88,7 +104,7 @@ if ($Mode -eq 'control') {
     }
     $p = New-Object OverlayWin+POINT
     [void][OverlayWin]::GetCursorPos([ref]$p)
-    $script:cursor = New-Object System.Drawing.Point $p.X, $p.Y
+    $script:cursor = New-Object System.Drawing.Point ([int]($script:cursor.X + ($p.X-$script:cursor.X)*0.45)), ([int]($script:cursor.Y + ($p.Y-$script:cursor.Y)*0.45))
     $form.Invalidate()
   })
   $timer.Start()
@@ -134,9 +150,11 @@ $btnDo = New-Object System.Windows.Forms.Button; $btnDo.Text = 'Do this step'
 $btnNext = New-Object System.Windows.Forms.Button; $btnNext.Text = 'Next'
 $btnClose = New-Object System.Windows.Forms.Button; $btnClose.Text = 'Close'
 foreach ($b in @($btnHelp,$btnDo,$btnNext,$btnClose)) {
-  $b.Size = New-Object System.Drawing.Size 110, 32
+  $b.Size = New-Object System.Drawing.Size 110, 36
+  Style-Pill $b ($b -eq $btnNext)
   $card.Controls.Add($b)
 }
+$card.Add_Shown({ Set-RoundedRegion $card 20 })
 function Update-Card {
   $st = $steps[$script:index]
   $why = if ($st.why) { "`nWhy: $($st.why)" } else { '' }
@@ -144,7 +162,7 @@ function Update-Card {
   $cardLabel.Text = "$($guide.title) - Step $($script:index+1)/$($steps.Count): $($st.label) ($($st.action))$auto`nYou click; the guide only shows.$why"
   if ($st.dangerous) { $btnDo.Text = 'Locked: yours to press'; $btnDo.Enabled = $false; $btnDo.BackColor = [System.Drawing.Color]::FromArgb(185,28,28) }
   else { $btnDo.Text = 'Do this step'; $btnDo.Enabled = $true; $btnDo.BackColor = [System.Drawing.SystemColors]::Control }
-  $card.ClientSize = New-Object System.Drawing.Size 720, 110
+  $card.ClientSize = New-Object System.Drawing.Size 720, 118; Set-RoundedRegion $card 20
   $cardLabel.Location = New-Object System.Drawing.Point 12, 8
   $cardLabel.Size = New-Object System.Drawing.Size 696, 58
   $x = 12

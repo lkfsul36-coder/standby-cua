@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.2
+- Smoother/rounder UI: pill buttons, rounded windows/step card, fade-in, hover, orange accent (black-white theme kept), smoothed AI cursor, ease-out ghost-cursor glide.
+- Two separate modes per agent: Guide only (AI points, owner clicks; click/type/shell-write blocked) vs Control (full), chosen in approval popup, GUI toggle, session_status.mode.
+- Promotion/registry engineering: `glama.json`, stdio bridge
+  (`bridge.py`, Python stdlib, lists the real 40 tools and forwards to
+  the owner's local server; clear locked/unavailable error when it is
+  not running/paired), `Dockerfile` for Glama scoring, and
+  `build-mcpb.py` + `server.json` for MCP Registry / Smithery
+  (.mcpb bundle; fill fileSha256 from the uploaded release asset).
+
 ## 0.2.1
 
 - Guide mode (`guide_show`/`guide_next`/`guide_close`/`guide_status`):

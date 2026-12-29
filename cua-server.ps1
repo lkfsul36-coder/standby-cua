@@ -8,7 +8,7 @@
 # consumes it and Start-Process -Verb RunAs (UAC still the owner). No standing admin.
 # Passwords: the owner types themselves. No Esc kill; chat stop -> session_revoke.
 $ErrorActionPreference = 'Stop'
-$Version = '0.2.1'
+$Version = '0.2.2'
 # Generic config 
 # Pairing mode (default): no token at install. GUI 'Add agent' shows a 6-digit
 # one-time code (10 min, 5 wrong attempts); agent POSTs /pair and receives its
@@ -302,6 +302,9 @@ function Invoke-Tool($name,$a,$agent) {
   if (-not $agent) { $agent=$script:currentAgent }
   $free = @('session_status','session_request','session_approve_chat','session_revoke')
   $approved = Test-AgentApproved $agent
+  $agentMode = if ($agent.mode -eq 'guide') { 'guide' } else { 'control' }
+  $guideAllowed = $free + @('guide_show','guide_next','guide_close','guide_status','screenshot','window_screenshot','screen_info','cursor_pos','window_list','wait')
+  if ($agentMode -eq 'guide' -and $name -notin $guideAllowed) { throw "GUIDE MODE: this agent is Guide only (AI points, owner clicks); $name is blocked. Owner can switch it to Control mode in GUI settings." }
   if ($name -notin $free -and -not $approved) { throw 'LOCKED: owner approval required for this agent (session_request popup showing agent name+purpose, default No)' }
   if ($name -notin $free) { Ensure-ControlOverlay $agent }
   # One agent controls the desktop (FIFO queue, user may queue-jump in GUI).
@@ -323,18 +326,20 @@ function Invoke-Tool($name,$a,$agent) {
     foreach($k in @('y','y1','y2')){ if($null -ne $a.$k){ $a.$k=[int]($vs.Y + $a.$k/1000*$vs.Height) } }
   }
   switch ($name) {
-    'session_status' { return @{ approved=(Test-AgentApproved $agent); agent=$agent.name; controller=(Get-ControllerId); queue=@(Get-Queue | ForEach-Object { $_.agentId }); tunnel=(Get-TunnelInfo) } }
+    'session_status' { return @{ approved=(Test-AgentApproved $agent); agent=$agent.name; mode=$(if($agent.mode -eq 'guide'){'guide'}else{'control'}); controller=(Get-ControllerId); queue=@(Get-Queue | ForEach-Object { $_.agentId }); tunnel=(Get-TunnelInfo) } }
     'session_request' {
       $purpose=[string]$a.purpose; if (-not $purpose) { $purpose='see and control this PC' }
       if ($purpose.Length -gt 300) { throw 'purpose cap 300' }
       $reqFile=Join-Path $PSScriptRoot 'approval-request.json'
       Write-JsonFile $reqFile @{ agentId=$agent.id; agentName=$agent.name; purpose=$purpose; requested=(Get-Date).ToUniversalTime().ToString('o') }
       Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $PSScriptRoot 'approve-popup-cua.ps1')
-      return @{ pending=$true; approved=(Test-AgentApproved $agent); note='popup on owner PC shows agent name+purpose and duration choice (30m/2h/8h/forever), default No' } }
+      return @{ pending=$true; approved=(Test-AgentApproved $agent); note='popup on owner PC: choose Guide only or Control + duration (30m/2h/8h/forever), default No' } }
     'session_approve_chat' {
       # Owner approved in chat. duration_minutes: 30/120/480, or forever=true.
       $agents=@(Get-Agents); $found=$false
+      $reqMode = if ($a.mode -in @('guide','control')) { [string]$a.mode } elseif ($agent.mode -eq 'guide') { 'guide' } else { 'control' }
       foreach($ag in $agents) { if ($ag.id -eq $agent.id) {
+        $ag | Add-Member -NotePropertyName mode -NotePropertyValue $reqMode -Force
         if ($a.forever) { $ag | Add-Member -NotePropertyName approvalMode -NotePropertyValue 'forever' -Force; $ag | Add-Member -NotePropertyName approvedUntil -NotePropertyValue $null -Force }
         else { $mins=if($a.duration_minutes){[int]$a.duration_minutes}else{$ApprovalMinutes}
           if ($mins -notin @(30,120,480)) { throw 'duration_minutes must be 30, 120 or 480 (or forever=true)' }
@@ -343,8 +348,8 @@ function Invoke-Tool($name,$a,$agent) {
         $found=$true } }
       if ($found) { Save-Agents $agents } else {
         $until=(Get-Date).AddMinutes($ApprovalMinutes).ToUniversalTime().ToString('o'); Set-Content $approveFile $until -Encoding ascii }
-      [void](Join-Queue $agent.id); Audit $name 'chat-approved'
-      return @{ approved=$true; forever=[bool]$a.forever } }
+      if ($reqMode -eq 'control') { [void](Join-Queue $agent.id) }; Audit $name "chat-approved mode=$reqMode"
+      return @{ approved=$true; forever=[bool]$a.forever; mode=$reqMode } }
     'session_revoke' {
       $agents=@(Get-Agents)
       foreach($ag in $agents) { if ($ag.id -eq $agent.id) { $ag | Add-Member -NotePropertyName approvalMode -NotePropertyValue 'none' -Force; $ag | Add-Member -NotePropertyName approvedUntil -NotePropertyValue $null -Force } }
@@ -575,7 +580,7 @@ function Invoke-Tool($name,$a,$agent) {
 $Tools = @(
   @{name='session_status';description='Approval status (no control)';inputSchema=@{type='object';properties=@{}}}
   @{name='session_request';description='Popup on owner PC showing agent name+purpose, duration 30m/2h/8h/forever, default No';inputSchema=@{type='object';properties=@{purpose=@{type='string'}}}}
-  @{name='session_approve_chat';description='Owner approved in chat; duration_minutes 30/120/480 or forever=true';inputSchema=@{type='object';properties=@{duration_minutes=@{type='integer'};forever=@{type='boolean'}}}}
+  @{name='session_approve_chat';description='Owner approved in chat; duration_minutes 30/120/480 or forever=true';inputSchema=@{type='object';properties=@{duration_minutes=@{type='integer'};forever=@{type='boolean'};mode=@{type='string'}}}}
   @{name='session_revoke';description='Lock immediately';inputSchema=@{type='object';properties=@{}}}
   @{name='guide_show';description='On-screen guide (remote, approval-gated): AI points, owner clicks. title + steps=[{x,y,w,h,label,action click|copy|paste|drag|type|look,why,dangerous,until_key}]; orange frame+orange AI cursor, ring/box+label, step card with Help/Do this step/Next/Close; step auto-completes on owner click in box; dangerous steps locked. Requires approval like screenshot';inputSchema=@{type='object';properties=@{title=@{type='string'};steps=@{type='array';items=@{type='object';properties=@{x=@{type='integer'};y=@{type='integer'};w=@{type='integer'};h=@{type='integer'};label=@{type='string'};action=@{type='string'};why=@{type='string'};dangerous=@{type='boolean'};until_key=@{type='string'}};required=@('x','y','w','h')}}};required=@('steps')}}
   @{name='guide_next';description='Advance guide to next step';inputSchema=@{type='object';properties=@{}}}

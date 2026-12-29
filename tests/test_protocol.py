@@ -89,11 +89,28 @@ def main():
         _, err = call(token, "guide_show", {"steps": [
             {"x": 0, "y": 0, "w": 0, "h": 10, "label": "bad"}]})
         assert err and "w/h" in err, err
+        # two modes: guide-only blocks click/shell, allows guide+status
+        out, err = call(token, "session_approve_chat",
+                        {"duration_minutes": 30, "mode": "guide"})
+        assert out["mode"] == "guide", (out, err)
+        out, err = call(token, "session_status")
+        assert out["mode"] == "guide", (out, err)
+        _, err = call(token, "shell_run", {"command": "echo hi"})
+        assert err and "GUIDE MODE" in err, err
+        _, err = call(token, "click", {"x": 1, "y": 1})
+        assert err and "GUIDE MODE" in err, err
+        out, err = call(token, "guide_show", {"steps": [
+            {"x": 1, "y": 1, "w": 10, "h": 10, "label": "x"}]})
+        assert out["ok"], (out, err)
+        call(token, "guide_close")
+        out, err = call(token, "session_approve_chat",
+                        {"duration_minutes": 30, "mode": "control"})
+        assert out["mode"] == "control", (out, err)
         out, err = call(token, "session_revoke")
         assert out["approved"] is False, (out, err)
         _, err = call(token, "shell_run", {"command": "echo hi"})
         assert err and "LOCKED" in err, err
-        print("PASS: pairing, locked gate, approval, shell, files, guide, revoke")
+        print("PASS: pairing, locked gate, approval, shell, files, guide, two-modes, revoke")
     finally:
         srv.terminate()
         srv.wait(timeout=5)

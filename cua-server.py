@@ -26,7 +26,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "0.2.1"
+VERSION = "0.2.2"
 IS_MAC = platform.system() == "Darwin"
 PORT = int(os.environ.get("CUA_PORT", "18766"))
 BIND = os.environ.get("CUA_BIND", "127.0.0.1")
@@ -115,6 +115,11 @@ def prune_audit():
     except Exception:
         pass
 
+def agent_mode(agent):
+    """Two separate modes: 'guide' (AI points, owner clicks) or
+    'control' (full). Default control for pre-mode agents."""
+    return "guide" if agent and agent.get("mode") == "guide" else "control"
+
 def approved(agent):
     if not agent:
         return False
@@ -187,7 +192,7 @@ def make_pairing_code():
                                 "attempts": 0})
     return code
 
-def set_approval(agent_id, minutes=None, forever=False):
+def set_approval(agent_id, minutes=None, forever=False, mode=None):
     if agent_id == "legacy":
         until = None if forever else iso(now() + timedelta(minutes=minutes or 120))
         write_json("legacy-approved.json", {"until": until, "forever": forever})
@@ -195,6 +200,8 @@ def set_approval(agent_id, minutes=None, forever=False):
     a_list = agents()
     for a in a_list:
         if a["id"] == agent_id:
+            if mode in ("guide", "control"):
+                a["mode"] = mode
             if forever:
                 a["approvalMode"], a["approvedUntil"] = "forever", None
             else:
@@ -356,35 +363,47 @@ def clipboard_set(text):
     run(cmd, input_text=text)
 
 def approval_dialog(agent, purpose):
-    """Returns minutes/forever/None. Default No; no dialog -> None (pending)."""
-    text = (f"standby-cua: agent '{agent['name']}' wants to see and control "
-            f"this computer.\nPurpose: {purpose}\nApprove for how long?")
+    """Returns (minutes/forever/None/'pending', mode). Owner chooses
+    Guide only vs Control, then duration. Default No."""
+    text = (f"standby-cua: agent '{agent['name']}' wants access.\n"
+            f"Purpose: {purpose}\nGuide only = AI points, you click "
+            f"(no click/type/shell). Control = full desktop.")
     try:
         if IS_MAC:
-            script = (f'display dialog {json.dumps(text)} with title "standby-cua" '
-                      'buttons {"No", "30 min", "2 hours", "8 hours", "Forever"} '
+            out = osa(f'display dialog {json.dumps(text)} with title "standby-cua" '
+                      'buttons {"No", "Guide only", "Control"} '
                       'default button "No" giving up after 90')
-            out = osa(script)
-            if "gave up:true" in out or 'button returned:No' in out:
-                return None
+            if "gave up:true" in out or "button returned:No" in out:
+                return None, agent_mode(agent)
+            mode = "guide" if "button returned:Guide only" in out else "control"
+            out = osa('display dialog "Approve for how long?" with title "standby-cua" '
+                      'buttons {"30 min", "2 hours", "8 hours", "Forever"} '
+                      'default button "2 hours" giving up after 90')
+            if "gave up:true" in out:
+                return None, mode
             for label, val in [("30 min", 30), ("2 hours", 120),
                                ("8 hours", 480), ("Forever", "forever")]:
                 if f"button returned:{label}" in out:
-                    return val
-            return None
+                    return val, mode
+            return None, mode
         if have("zenity"):
-            r = run(["zenity", "--question", "--title=standby-cua",
-                     f"--text={text}", "--ok-label=Approve 2 hours",
-                     "--cancel-label=No", "--timeout=90"], timeout=100)
-            return 120 if r.returncode == 0 else None
+            r = run(["zenity", "--list", "--radiolist", "--title=standby-cua",
+                     f"--text={text}", "--column=", "--column=Mode",
+                     "FALSE", "Guide only (2 hours)", "FALSE",
+                     "Control (2 hours)", "--timeout=90"], timeout=100)
+            if r.returncode != 0:
+                return None, agent_mode(agent)
+            return 120, ("guide" if "Guide" in r.stdout else "control")
         if have("kdialog"):
-            r = run(["kdialog", "--title", "standby-cua", "--yesno",
-                     text + "\n\nYes = approve 2 hours", "--yes-label",
-                     "Approve 2 hours", "--no-label", "No"], timeout=100)
-            return 120 if r.returncode == 0 else None
+            r = run(["kdialog", "--title", "standby-cua", "--radiolist", text,
+                     "guide", "Guide only (2 hours)", "off",
+                     "control", "Control (2 hours)", "off"], timeout=100)
+            if r.returncode != 0:
+                return None, agent_mode(agent)
+            return 120, ("guide" if r.stdout.strip() == "guide" else "control")
     except Exception:
-        return None
-    return "pending"
+        return None, agent_mode(agent)
+    return "pending", agent_mode(agent)
 
 def dangerous_dialog(agent, command):
     text = (f"standby-cua: agent '{agent['name']}' wants to run a dangerous "
@@ -593,7 +612,7 @@ def run_guide_overlay():
         lab.overrideredirect(True)
         lab.attributes("-topmost", True)
         tk.Label(lab, text=f"{idx[0]+1}. {st['label']}", bg=color, fg="white",
-                 font=("TkDefaultFont", 13, "bold"), padx=8, pady=3).pack()
+                 font=("TkDefaultFont", 13, "bold"), padx=14, pady=6).pack()
         lab.update_idletasks()
         ly = y - t - lab.winfo_reqheight() if y > 60 else y + h + t
         lab.wm_geometry(f"{x:+d}{ly:+d}")
@@ -607,7 +626,7 @@ def run_guide_overlay():
         tk.Label(card, text=f"{state.get('title','Guide')} · Step {idx[0]+1}/{len(steps)} — {st['label']} "
                             f"({st['action']}). You click; the guide only shows.{why}",
                  bg="#111827", fg="white", font=("TkDefaultFont", 12),
-                 justify="left", padx=10, pady=6).pack(side="left")
+                 justify="left", padx=18, pady=12).pack(side="left")
         def help_pressed():
             write_json("guide-progress.json",
                        {"id": gid, "index": idx[0], "total": len(steps),
@@ -626,13 +645,14 @@ def run_guide_overlay():
             except Exception:
                 return
             root.after(400, advance)
-        tk.Button(card, text="Help", command=help_pressed).pack(side="left", padx=4, pady=4)
+        tk.Button(card, text="Help", command=help_pressed, relief="flat", bd=0, padx=16, pady=8, bg="#1f2937", fg="white", activebackground="#374151").pack(side="left", padx=4, pady=8)
         do_btn = tk.Button(card, text="🔒 Do this step" if st.get("dangerous") else "Do this step",
-                           command=do_step,
+                           command=do_step, relief="flat", bd=0, padx=16, pady=8,
+                           bg="#1f2937", fg="white", activebackground="#374151",
                            state="disabled" if st.get("dangerous") else "normal")
         do_btn.pack(side="left", padx=4, pady=4)
-        tk.Button(card, text="Next", command=advance).pack(side="left", padx=4, pady=4)
-        tk.Button(card, text="Close", command=lambda: finish("closed")).pack(side="left", padx=4, pady=4)
+        tk.Button(card, text="Next", command=advance, relief="flat", bd=0, padx=20, pady=8, bg=ORANGE, fg="white", activebackground="#ea580c").pack(side="left", padx=4, pady=8)
+        tk.Button(card, text="Close", command=lambda: finish("closed"), relief="flat", bd=0, padx=16, pady=8, bg="#1f2937", fg="white", activebackground="#374151").pack(side="left", padx=4, pady=8)
         card.update_idletasks()
         cw, ch = card.winfo_reqwidth(), card.winfo_reqheight()
         card.wm_geometry(f"{(root.winfo_screenwidth()-cw)//2:+d}"
@@ -653,8 +673,9 @@ def run_guide_overlay():
         def glide(i=0):
             if ghost not in wins:
                 return
-            gx = int(start[0] + (cx - start[0]) * i / frames)
-            gy = int(start[1] + (cy - start[1]) * i / frames)
+            k = 1 - (1 - i / frames) ** 3  # ease-out cubic, smooth glide
+            gx = int(start[0] + (cx - start[0]) * k)
+            gy = int(start[1] + (cy - start[1]) * k)
             try:
                 ghost.wm_geometry(f"{gx:+d}{gy:+d}")
             except Exception:
@@ -786,6 +807,12 @@ def call_tool(name, a, agent):
     a = a or {}
     if name not in FREE and not approved(agent):
         raise RuntimeError("LOCKED: owner approval required for this agent (session_request dialog showing agent name+purpose, default No)")
+    GUIDE_ALLOWED = FREE | {"guide_show", "guide_next", "guide_close",
+                            "guide_status", "screenshot", "window_screenshot",
+                            "screen_info", "cursor_pos", "window_list", "wait"}
+    if agent_mode(agent) == "guide" and name not in GUIDE_ALLOWED:
+        raise RuntimeError("GUIDE MODE: this agent is Guide only (AI points, owner clicks); "
+                           f"{name} is blocked. Owner can switch it to Control mode in settings/GUI.")
     if name not in FREE:
         ensure_control_overlay(agent)
     if name in INPUT_TOOLS:
@@ -804,6 +831,7 @@ def call_tool(name, a, agent):
 
     if name == "session_status":
         return {"approved": approved(agent), "agent": agent["name"],
+                "mode": agent_mode(agent),
                 "platform": platform.system(), "controller": controller_id(),
                 "queue": [e["agentId"] for e in queue()], "tunnel": tunnel_info()}
     if name == "session_request":
@@ -811,7 +839,7 @@ def call_tool(name, a, agent):
         write_json("approval-request.json",
                    {"agentId": agent["id"], "agentName": agent["name"],
                     "purpose": purpose, "requested": iso(now())})
-        choice = approval_dialog(agent, purpose)
+        choice, mode = approval_dialog(agent, purpose)
         if choice == "pending":
             return {"pending": True, "approved": approved(agent),
                     "note": "no desktop dialog available (install zenity/kdialog on Linux); owner can approve in chat or run: cua-server.py approve " + agent["name"]}
@@ -820,21 +848,26 @@ def call_tool(name, a, agent):
             return {"pending": False, "approved": approved(agent),
                     "note": "owner said No or dialog timed out (default No)"}
         set_approval(agent["id"], minutes=None if choice == "forever" else choice,
-                     forever=(choice == "forever"))
-        join_queue(agent["id"])
-        audit(name, f"dialog approved {choice}", agent)
-        return {"pending": False, "approved": True, "duration": choice}
+                     forever=(choice == "forever"), mode=mode)
+        if mode == "control":
+            join_queue(agent["id"])
+        audit(name, f"dialog approved {choice} mode={mode}", agent)
+        return {"pending": False, "approved": True, "duration": choice, "mode": mode}
     if name == "session_approve_chat":
+        mode = a.get("mode") or agent_mode(agent)
+        if mode not in ("guide", "control"):
+            raise RuntimeError("mode must be guide or control")
         if a.get("forever"):
-            set_approval(agent["id"], forever=True)
+            set_approval(agent["id"], forever=True, mode=mode)
         else:
             mins = int(a.get("duration_minutes") or 120)
             if mins not in (30, 120, 480):
                 raise RuntimeError("duration_minutes must be 30, 120 or 480 (or forever=true)")
-            set_approval(agent["id"], minutes=mins)
-        join_queue(agent["id"])
-        audit(name, "chat-approved", agent)
-        return {"approved": True, "forever": bool(a.get("forever"))}
+            set_approval(agent["id"], minutes=mins, mode=mode)
+        if mode == "control":
+            join_queue(agent["id"])
+        audit(name, f"chat-approved mode={mode}", agent)
+        return {"approved": True, "forever": bool(a.get("forever")), "mode": mode}
     if name == "session_revoke":
         revoke(agent["id"])
         stop_control_overlay()
@@ -1082,9 +1115,9 @@ def tool_defs():
         return {"name": name, "description": desc, "inputSchema": s}
     S, I, B = {"type": "string"}, {"type": "integer"}, {"type": "boolean"}
     return [
-        t("session_status", "Approval status (no control)"),
+        t("session_status", "Approval status and mode guide/control (no control)"),
         t("session_request", "Owner dialog showing agent name+purpose, default No", {"purpose": S}),
-        t("session_approve_chat", "Owner approved in chat; duration_minutes 30/120/480 or forever=true", {"duration_minutes": I, "forever": B}),
+        t("session_approve_chat", "Owner approved in chat; duration_minutes 30/120/480 or forever=true; mode guide (AI points, owner clicks, no click/type/shell) or control (full)", {"duration_minutes": I, "forever": B, "mode": S}),
         t("session_revoke", "Lock immediately"),
         t("screen_info", "Screen size"),
         t("guide_show", "On-screen guide: AI points, owner clicks. steps=[{x,y,w,h,label,action click|copy|paste|drag|type|look}]; colored box+label+ghost cursor+step card, one step at a time; guide never clicks unless owner presses Do this step (dangerous steps locked). Orange frame+AI cursor while guiding/controlling. Requires approval like screenshot.",
@@ -1261,7 +1294,7 @@ def main(argv):
         return 0
     if argv and argv[0] == "agents":
         for a in agents():
-            print(f"{a['id']}  {a['name']}  approved={approved(a)}")
+            print(f"{a['id']}  {a['name']}  approved={approved(a)} mode={agent_mode(a)}")
         return 0
     if argv and argv[0] in ("revoke", "approve") and len(argv) > 1:
         a = find_agent(argv[1])
@@ -1273,15 +1306,27 @@ def main(argv):
             print(f"revoked {a['name']}")
         else:
             choice = argv[2] if len(argv) > 2 else "120"
+            mode = argv[3] if len(argv) > 3 and argv[3] in ("guide", "control") else None
             if choice == "forever":
-                set_approval(a["id"], forever=True)
+                set_approval(a["id"], forever=True, mode=mode)
             elif choice in ("30", "120", "480"):
-                set_approval(a["id"], minutes=int(choice))
+                set_approval(a["id"], minutes=int(choice), mode=mode)
             else:
                 print("duration: 30|120|480|forever", file=sys.stderr)
                 return 1
             join_queue(a["id"])
             print(f"approved {a['name']} ({choice})")
+        return 0
+    if argv and argv[0] == "mode" and len(argv) > 2 and argv[2] in ("guide", "control"):
+        a = find_agent(argv[1])
+        if not a:
+            print("agent not found", file=sys.stderr); return 1
+        lst = agents()
+        for x in lst:
+            if x["id"] == a["id"]:
+                x["mode"] = argv[2]
+        save_agents(lst)
+        print(f"{a['name']} mode={argv[2]}")
         return 0
     if argv and argv[0] in ("-h", "--help"):
         print(__doc__)

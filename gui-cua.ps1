@@ -32,17 +32,41 @@ function Test-LightTheme {
 }
 $script:dark = -not (Test-LightTheme)
 $palettes = @{
-  light = @{ bg='#F2F2F2'; card='#FFFFFF'; text='#000000'; sub='#666666'; line='#E0E0E0'; btn='#F0F0F0'; btnText='#000000'; primary='#000000'; primaryText='#FFFFFF' }
-  dark  = @{ bg='#000000'; card='#111111'; text='#FFFFFF'; sub='#AAAAAA'; line='#2A2A2A'; btn='#1F1F1F'; btnText='#FFFFFF'; primary='#FFFFFF'; primaryText='#000000' }
+  light = @{ bg='#F2F2F2'; card='#FFFFFF'; text='#000000'; sub='#666666'; line='#E0E0E0'; btn='#F0F0F0'; btnText='#000000'; primary='#F97316'; primaryText='#FFFFFF' }
+  dark  = @{ bg='#000000'; card='#111111'; text='#FFFFFF'; sub='#AAAAAA'; line='#2A2A2A'; btn='#1F1F1F'; btnText='#FFFFFF'; primary='#F97316'; primaryText='#000000' }
 }
 function C($hex) { return [System.Drawing.ColorTranslator]::FromHtml($hex) }
 function Pal { if ($script:dark) { return $palettes.dark } else { return $palettes.light } }
+
+# Rounded/smooth UI: pill buttons, rounded windows, fade-in, soft hover.
+function Set-RoundedRegion($ctrl,[int]$radius) {
+  if ($ctrl.Width -le 0 -or $ctrl.Height -le 0) { return }
+  $path = New-Object System.Drawing.Drawing2D.GraphicsPath
+  $d = $radius * 2
+  $path.AddArc(0,0,$d,$d,180,90); $path.AddArc($ctrl.Width-$d,0,$d,$d,270,90)
+  $path.AddArc($ctrl.Width-$d,$ctrl.Height-$d,$d,$d,0,90); $path.AddArc(0,$ctrl.Height-$d,$d,$d,90,90)
+  $path.CloseFigure()
+  $ctrl.Region = New-Object System.Drawing.Region $path
+}
+function Enable-SmoothForm($form) {
+  $form.Opacity = 0
+  $form.Add_Shown({
+    Set-RoundedRegion $form 18
+    $fade = New-Object System.Windows.Forms.Timer; $fade.Interval = 16
+    $fade.Add_Tick({ $form.Opacity = [Math]::Min(1, $form.Opacity + 0.12); if ($form.Opacity -ge 1) { $fade.Stop(); $fade.Dispose() } }.GetNewClosure())
+    $fade.Start()
+  }.GetNewClosure())
+}
 function Style-Button($b,[bool]$primary) {
   $pal = Pal
   $b.FlatStyle='Flat'; $b.FlatAppearance.BorderSize=0; $b.Cursor='Hand'
   $b.Font = New-Object System.Drawing.Font 'Segoe UI Semibold', 10
   if ($primary) { $b.BackColor=C $pal.primary; $b.ForeColor=C $pal.primaryText }
   else { $b.BackColor=C $pal.btn; $b.ForeColor=C $pal.btnText }
+  $b.Add_Resize({ Set-RoundedRegion $b ([int]($b.Height/2)) }.GetNewClosure())
+  $base = $b.BackColor
+  $b.Add_MouseEnter({ $b.BackColor = [System.Drawing.Color]::FromArgb(255,[Math]::Min(255,$base.R+18),[Math]::Min(255,$base.G+18),[Math]::Min(255,$base.B+18)) }.GetNewClosure())
+  $b.Add_MouseLeave({ $b.BackColor = $base }.GetNewClosure())
 }
 
 # ---------- pairing ----------
@@ -58,7 +82,7 @@ function New-PairingCode {
 function Show-Pairing {
   $code = New-PairingCode
   $f = New-Object System.Windows.Forms.Form
-  Set-FormIcon $f
+  Set-FormIcon $f; Enable-SmoothForm $f
   $f.Text = L 'Add agent - pairing code' '新增 agent - 配對碼'
   $f.ClientSize = New-Object System.Drawing.Size 460, 340
   $f.FormBorderStyle='FixedDialog'; $f.MaximizeBox=$false; $f.StartPosition='CenterScreen'; $f.TopMost=$true
@@ -90,7 +114,7 @@ function Show-Pairing {
 # ---------- tunnel tutorial / setup ----------
 function Show-TunnelWizard {
   $f = New-Object System.Windows.Forms.Form
-  Set-FormIcon $f
+  Set-FormIcon $f; Enable-SmoothForm $f
   $f.Text = L 'Tunnel setup' 'Tunnel 設定'
   $f.ClientSize = New-Object System.Drawing.Size 640, 560
   $f.FormBorderStyle='FixedDialog'; $f.MaximizeBox=$false; $f.StartPosition='CenterScreen'
@@ -171,7 +195,7 @@ NAMED TUNNEL + ACCESS（穩定，推薦）：
 # ---------- settings / agents / queue ----------
 function Show-Settings {
   $f = New-Object System.Windows.Forms.Form
-  Set-FormIcon $f
+  Set-FormIcon $f; Enable-SmoothForm $f
   $f.Text = L 'Settings - agents, queue, clipboard' '設定 - agents、排隊、剪貼簿'
   $f.ClientSize = New-Object System.Drawing.Size 640, 560
   $f.FormBorderStyle='FixedDialog'; $f.MaximizeBox=$false; $f.StartPosition='CenterScreen'
@@ -189,7 +213,7 @@ function Show-Settings {
       $state = if ($ag.approvalMode -eq 'forever') { L 'forever' '永遠' }
                elseif ($ag.approvedUntil) { "$($ag.approvedUntil)" } else { L 'locked' '鎖定' }
       $queueTxt = if ($pos -eq 0) { L 'CONTROLLING' '控制中' } elseif ($pos -gt 0) { (L 'queue #' '排隊 #') + ($pos+1) } else { '-' }
-      [void]$list.Items.Add("$($ag.name)  [$queueTxt]  approval=$state  adminAlways=$($ag.adminAlways)  dangerousDontAsk=$($ag.dangerousDontAsk)  id=$($ag.id)")
+      [void]$list.Items.Add("$($ag.name)  [$queueTxt]  mode=$(if($ag.mode -eq 'guide'){'guide'}else{'control'}) approval=$state  adminAlways=$($ag.adminAlways)  dangerousDontAsk=$($ag.dangerousDontAsk)  id=$($ag.id)")
     }
     if ($list.Items.Count -eq 0) { [void]$list.Items.Add((L 'No agents yet - use Add agent pairing.' '未有 agent，請用新增 agent 配對。')) }
   }
@@ -210,6 +234,7 @@ function Show-Settings {
     @{ t=(L 'Revoke approval' '撤銷批准'); x=20; y=272; a={ Update-Agent { param($ag) $ag.approvalMode='none'; $ag.approvedUntil=$null } } },
     @{ t=(L 'Approve forever' '永遠批准'); x=222; y=272; a={ Update-Agent { param($ag) $ag.approvalMode='forever'; $ag.approvedUntil=$null } } },
     @{ t=(L 'Approve 2 hours' '批准 2 小時'); x=424; y=272; a={ Update-Agent { param($ag) $ag.approvalMode='duration'; $ag.approvedUntil=(Get-Date).AddHours(2).ToUniversalTime().ToString('o') } } },
+    @{ t=(L 'Toggle Guide/Control mode' '切換 Guide/Control 模式'); x=20; y=434; a={ Update-Agent { param($ag) $m = if ($ag.mode -eq 'guide') { 'control' } else { 'guide' }; $ag | Add-Member -NotePropertyName mode -NotePropertyValue $m -Force } } },
     @{ t=(L 'Toggle admin-always' '切換管理員永遠允許'); x=20; y=326; a={ Update-Agent { param($ag) $ag.adminAlways = -not [bool]$ag.adminAlways } } },
     @{ t=(L 'Toggle dangerous dont-ask' '切換危險指令不要再問'); x=222; y=326; a={ Update-Agent { param($ag) $ag.dangerousDontAsk = -not [bool]$ag.dangerousDontAsk } } },
     @{ t=(L 'Edit agent name' '編輯 agent 名稱'); x=424; y=326; a={
@@ -292,7 +317,7 @@ function Show-Settings {
 # ---------- first-run wizard ----------
 function Show-Wizard {
   $f = New-Object System.Windows.Forms.Form
-  Set-FormIcon $f
+  Set-FormIcon $f; Enable-SmoothForm $f
   $f.Text = L 'standby-cua setup wizard' 'standby-cua 設定精靈'
   $f.ClientSize = New-Object System.Drawing.Size 560, 440
   $f.FormBorderStyle='FixedDialog'; $f.MaximizeBox=$false; $f.StartPosition='CenterScreen'

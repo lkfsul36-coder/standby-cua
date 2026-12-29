@@ -23,28 +23,44 @@ function New-DotIcon([System.Drawing.Color]$color) {
   $g.FillEllipse($brush, 1, 1, 14, 14); $g.Dispose(); $brush.Dispose()
   return [System.Drawing.Icon]::FromHandle($bmp.GetHicon())
 }
-function Save-Approval([string]$mode,[int]$minutes) {
+function Save-Approval([string]$mode,[int]$minutes,[string]$agentMode='control') {
   if ($req -and $req.agentId -and $req.agentId -ne 'legacy' -and (Test-Path $agentsFile)) {
     $agents = @(Get-Content $agentsFile -Raw | ConvertFrom-Json)
     foreach ($ag in $agents) { if ($ag.id -eq $req.agentId) {
       $ag | Add-Member -NotePropertyName approvalMode -NotePropertyValue $mode -Force
       $until = if ($mode -eq 'forever') { $null } else { (Get-Date).AddMinutes($minutes).ToUniversalTime().ToString('o') }
-      $ag | Add-Member -NotePropertyName approvedUntil -NotePropertyValue $until -Force } }
+      $ag | Add-Member -NotePropertyName approvedUntil -NotePropertyValue $until -Force
+      $ag | Add-Member -NotePropertyName mode -NotePropertyValue $agentMode -Force } }
     ($agents | ConvertTo-Json -Depth 8) | Set-Content $agentsFile -Encoding utf8
     $q = @(); if (Test-Path $queueFile) { try { $q = @(Get-Content $queueFile -Raw | ConvertFrom-Json) } catch {} }
     $q = @($q | Where-Object { $_.agentId -ne $req.agentId })
-    $q += [pscustomobject]@{ agentId=$req.agentId; since=(Get-Date).ToUniversalTime().ToString('o') }
+    if ($agentMode -eq 'control') { $q += [pscustomobject]@{ agentId=$req.agentId; since=(Get-Date).ToUniversalTime().ToString('o') } }
     ($q | ConvertTo-Json -Depth 4) | Set-Content $queueFile -Encoding utf8
   } else {
     $until = (Get-Date).AddMinutes($minutes).ToUniversalTime().ToString('o')
     Set-Content -Path $approveFile -Value $until -Encoding ascii
   }
 }
+
+function Set-RoundedRegion($ctrl,[int]$radius) {
+  if ($ctrl.Width -le 0 -or $ctrl.Height -le 0) { return }
+  $path = New-Object System.Drawing.Drawing2D.GraphicsPath; $d = $radius * 2
+  $path.AddArc(0,0,$d,$d,180,90); $path.AddArc($ctrl.Width-$d,0,$d,$d,270,90)
+  $path.AddArc($ctrl.Width-$d,$ctrl.Height-$d,$d,$d,0,90); $path.AddArc(0,$ctrl.Height-$d,$d,$d,90,90)
+  $path.CloseFigure(); $ctrl.Region = New-Object System.Drawing.Region $path
+}
+function Style-Pill($b,[bool]$primary) {
+  $b.FlatStyle='Flat'; $b.FlatAppearance.BorderSize=0; $b.Cursor='Hand'
+  $b.Font = New-Object System.Drawing.Font 'Segoe UI Semibold', 10
+  if ($primary) { $b.BackColor=[System.Drawing.Color]::FromArgb(249,115,22); $b.ForeColor=[System.Drawing.Color]::White }
+  else { $b.BackColor=[System.Drawing.Color]::FromArgb(31,41,55); $b.ForeColor=[System.Drawing.Color]::White }
+  $b.Add_Resize({ Set-RoundedRegion $b ([int]($b.Height/2)) }.GetNewClosure())
+}
 function Show-ApprovalDialog {
   if ($script:done) { return }
   $form = New-Object System.Windows.Forms.Form
   $form.Text = 'standby-cua'
-  $form.ClientSize = New-Object System.Drawing.Size 420, 300
+  $form.ClientSize = New-Object System.Drawing.Size 420, 380
   $form.FormBorderStyle = 'FixedDialog'; $form.MaximizeBox = $false; $form.MinimizeBox = $false
   $form.StartPosition = 'CenterScreen'; $form.TopMost = $true
   $form.Font = New-Object System.Drawing.Font 'Segoe UI', 10
@@ -59,7 +75,15 @@ function Show-ApprovalDialog {
     @{ text=(L '8 hours' '8 小時'); mode='duration'; mins=480 },
     @{ text=(L 'Forever (until I revoke in settings)' '永遠（直到我在設定撤銷）'); mode='forever'; mins=0 }
   )
-  $radios = @(); $y = 112
+  $modeRadios = @()
+  foreach ($mo in @(@{text=(L 'Guide only - AI points, I click (no click/type/shell)' '只引導 - AI 指住，我自己按'); val='guide'},
+                    @{text=(L 'Control - full desktop' '控制 - 完整桌面'); val='control'})) {
+    $mr = New-Object System.Windows.Forms.RadioButton
+    $mr.Text = $mo.text; $mr.Tag = $mo.val; $mr.AutoSize = $true
+    $mr.Location = New-Object System.Drawing.Point 24, (112 + $modeRadios.Count * 28)
+    $form.Controls.Add($mr); $modeRadios += $mr
+  }
+  $radios = @(); $y = 176
   foreach ($o in $options) {
     $r = New-Object System.Windows.Forms.RadioButton
     $r.Text = $o.text; $r.Tag = $o; $r.AutoSize = $true
@@ -70,7 +94,7 @@ function Show-ApprovalDialog {
   $yes = New-Object System.Windows.Forms.Button
   $yes.Text = L 'Yes, allow' '批准'
   $yes.Size = New-Object System.Drawing.Size 140, 40
-  $yes.Location = New-Object System.Drawing.Point 70, 240
+  $yes.Location = New-Object System.Drawing.Point 70, 320
   $yes.FlatStyle = 'Flat'; $yes.FlatAppearance.BorderSize = 0
   $yes.BackColor = [System.Drawing.Color]::Black; $yes.ForeColor = [System.Drawing.Color]::White
   $yes.Font = New-Object System.Drawing.Font 'Segoe UI Semibold', 10
@@ -79,17 +103,21 @@ function Show-ApprovalDialog {
   $no = New-Object System.Windows.Forms.Button
   $no.Text = L 'No' '拒絕'
   $no.Size = New-Object System.Drawing.Size 140, 40
-  $no.Location = New-Object System.Drawing.Point 222, 240
+  $no.Location = New-Object System.Drawing.Point 222, 320
   $no.FlatStyle = 'Flat'; $no.FlatAppearance.BorderSize = 0
   $no.Font = New-Object System.Drawing.Font 'Segoe UI Semibold', 10
   $no.DialogResult = [System.Windows.Forms.DialogResult]::No
   $form.Controls.Add($no)
+  Style-Pill $yes $true; Style-Pill $no $false
+  $form.Opacity=0; $form.Add_Shown({ Set-RoundedRegion $form 18; $form.Opacity=1 })
   $form.AcceptButton = $no; $form.CancelButton = $no
   $form.Add_Shown({ $no.Focus() })
   $r = $form.ShowDialog()
   if ($r -eq [System.Windows.Forms.DialogResult]::Yes) {
     $sel = $radios | Where-Object { $_.Checked } | Select-Object -First 1
-    Save-Approval $sel.Tag.mode $sel.Tag.mins
+    $msel = $modeRadios | Where-Object { $_.Checked } | Select-Object -First 1
+    if (-not $msel) { return }
+    Save-Approval $sel.Tag.mode $sel.Tag.mins $msel.Tag
   }
   $script:done = $true
   [System.Windows.Forms.Application]::Exit()
