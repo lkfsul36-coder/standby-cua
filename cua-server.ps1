@@ -8,7 +8,7 @@
 # consumes it and Start-Process -Verb RunAs (UAC still the owner). No standing admin.
 # Passwords: the owner types themselves. No Esc kill; chat stop -> session_revoke.
 $ErrorActionPreference = 'Stop'
-$Version = '0.2.6'
+$Version = '0.2.7'
 # Generic config 
 # Pairing mode (default): no token at install. GUI 'Add agent' shows a 6-digit
 # one-time code (10 min, 5 wrong attempts); agent POSTs /pair and receives its

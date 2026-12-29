@@ -39,7 +39,7 @@ Nothing is installed, no sudo, no autostart. Delete folder to remove.
 WIN_START = """@echo off
 rem standby-cua portable: GUI + server from this folder, no install.
 cd /d "%~dp0"
-start "" powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%~dp0gui-cua.ps1"
+start /min "" "%~dp0open-gui.bat"
 call "%~dp0run-cua.bat"
 """
 POSIX_RUN = """#!/bin/sh

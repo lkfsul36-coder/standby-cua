@@ -10,14 +10,14 @@ RequestExecutionLevel user
 !include "nsDialogs.nsh"
 
 !define APPNAME "standby-cua"
-!define VERSION "0.2.6"
+!define VERSION "0.2.7"
 !define PUBLISHER "Ethanforyou"
 
 Name "${APPNAME}"
 OutFile "standby-cua-setup.exe"
 InstallDir "$LOCALAPPDATA\standby-cua"
 InstallDirRegKey HKCU "Software\${APPNAME}" "InstallDir"
-VIProductVersion "0.2.6.0"
+VIProductVersion "0.2.7.0"
 VIAddVersionKey "ProductName" "${APPNAME}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"
@@ -46,7 +46,7 @@ Page custom OptionsPageCreate OptionsPageLeave
 !insertmacro MUI_LANGUAGE "English"
 
 Function LaunchGui
-  Exec 'cmd.exe /c start "" "$INSTDIR\open-gui.bat"'
+  Exec 'cmd.exe /c start /min "" "$INSTDIR\open-gui.bat"'
 FunctionEnd
 
 Function .onInit
@@ -116,7 +116,7 @@ Section "Install"
 
   CreateDirectory "$SMPROGRAMS\standby-cua"
   CreateShortcut "$SMPROGRAMS\standby-cua\Start standby-cua.lnk" "$INSTDIR\run-cua.bat"
-  CreateShortcut "$SMPROGRAMS\standby-cua\standby-cua status.lnk" "$INSTDIR\open-gui.bat"
+  CreateShortcut "$SMPROGRAMS\standby-cua\standby-cua.lnk" "cmd.exe" '/c start /min "" "$INSTDIR\open-gui.bat"' "$INSTDIR\assets\logo.ico"
   CreateShortcut "$SMPROGRAMS\standby-cua\Stop standby-cua.lnk" "$INSTDIR\stop-cua.bat"
   CreateShortcut "$SMPROGRAMS\standby-cua\Open audit log.lnk" "$INSTDIR\open-log.bat"
   CreateShortcut "$SMPROGRAMS\standby-cua\Uninstall.lnk" "$INSTDIR\Uninstall.exe"
@@ -129,6 +129,11 @@ Section "Install"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "NoModify" 1
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "NoRepair" 1
+  ; Open the GUI wizard now (single-instance mutex makes the finish-page
+  ; checkbox launch a no-op duplicate). Silent installs stay silent.
+  ${IfNot} ${Silent}
+    Exec 'cmd.exe /c start /min "" "$INSTDIR\open-gui.bat"'
+  ${EndIf}
 SectionEnd
 
 Section "Uninstall"

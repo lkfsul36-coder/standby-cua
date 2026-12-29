@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.7
+- Fix GUI not opening after install: GUI windows no longer start at
+  Opacity 0 (fade timer could leave them invisible); `open-gui.bat`
+  runs PowerShell with `-STA` (required for WinForms), minimized instead
+  of hidden, logging errors to `gui-error.log` with a message box on
+  failure; GUI is single-instance (mutex). EXE installer opens the GUI
+  wizard at end of install even if the finish-page box is unchecked;
+  MSI now launches the GUI after install too; Start Menu shortcut
+  renamed to "standby-cua" with logo icon; portable start uses the same
+  launcher.
+
 ## 0.2.6
 
 - Portable builds: `standby-cua-portable-windows.zip` (unzip, run

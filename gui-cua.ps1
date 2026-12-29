@@ -3,6 +3,14 @@
 # Language follows Windows UI culture EN/ZH (Q41). Black/white theme,
 # follows Windows light/dark with toggle. Token contents never displayed.
 param([int]$Port = 18766, [switch]$Wizard)
+# Single instance: installer + finish page + shortcut may all launch us.
+$script:guiMutex = New-Object System.Threading.Mutex($false, 'Local\standby-cua-gui')
+if (-not $script:guiMutex.WaitOne(0)) { exit 0 }
+trap {
+  try { "$(Get-Date -Format o) GUI ERROR: $($_.Exception.Message)`n$($_.ScriptStackTrace)" | Add-Content (Join-Path $PSScriptRoot 'gui-error.log') } catch {}
+  try { Add-Type -AssemblyName System.Windows.Forms; [void][System.Windows.Forms.MessageBox]::Show("standby-cua GUI error: $($_.Exception.Message)`nSee gui-error.log in the install folder.", 'standby-cua') } catch {}
+  exit 1
+}
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
 $script:AppIcon = $null
@@ -49,11 +57,11 @@ function Set-RoundedRegion($ctrl,[int]$radius) {
   $ctrl.Region = New-Object System.Drawing.Region $path
 }
 function Enable-SmoothForm($form) {
-  $form.Opacity = 0
+  $form.Opacity = 1
   $form.Add_Shown({
     Set-RoundedRegion $form 18
     $fade = New-Object System.Windows.Forms.Timer; $fade.Interval = 16
-    $fade.Add_Tick({ $form.Opacity = [Math]::Min(1, $form.Opacity + 0.12); if ($form.Opacity -ge 1) { $fade.Stop(); $fade.Dispose() } }.GetNewClosure())
+    $fade.Add_Tick({ $form.Opacity = 1; if ($form.Opacity -ge 1) { $fade.Stop(); $fade.Dispose() } }.GetNewClosure())
     $fade.Start()
   }.GetNewClosure())
 }
