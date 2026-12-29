@@ -92,12 +92,12 @@ jobs:
           if (-not $ok) { throw "Quick Tunnel did not serve /health at $url/health" }
           "QUICK_TUNNEL_URL=$url" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           @('### Cloudflared Quick Tunnel (test only)', '', "$url/health", '', 'Ephemeral trycloudflare.com URL; no token, domain, or secrets used.') | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-          # Origin + tunnel stay up for the screenshot step; runner teardown ends them.
+          # Origin + tunnel stay up for the screenshot step; runner teardown ends them. Screenshot step minimizes runner consoles and foregrounds the GUI first.
 
       - name: Screenshot desktop
         shell: powershell
         run: |
-          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing; Add-Type -Namespace Win32 -Name Native -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr h); [DllImport("user32.dll")] public static extern IntPtr GetConsoleWindow(); [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int cx, int cy, uint f);'; $guiPid = [int](Get-Content gui.pid); $gui = Get-Process -Id $guiPid -ErrorAction SilentlyContinue; Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.Id -ne $guiPid -and $_.ProcessName -ne 'explorer' } | ForEach-Object { Write-Host "Minimizing $($_.ProcessName) '$($_.MainWindowTitle)'"; [void][Win32.Native]::ShowWindow($_.MainWindowHandle, 6) }; $console = [Win32.Native]::GetConsoleWindow(); if ($console -ne [IntPtr]::Zero) { [void][Win32.Native]::ShowWindow($console, 6) }; if ($gui -and $gui.MainWindowHandle -ne 0) { Write-Host "Foreground GUI '$($gui.MainWindowTitle)'"; [void][Win32.Native]::ShowWindow($gui.MainWindowHandle, 9); [void][Win32.Native]::SetWindowPos($gui.MainWindowHandle, [IntPtr](-1), 0, 0, 0, 0, 3); [void][Win32.Native]::BringWindowToTop($gui.MainWindowHandle); [void][Win32.Native]::SetForegroundWindow($gui.MainWindowHandle) } else { Write-Warning 'standby-cua GUI window not found' }; Start-Sleep -Seconds 2
           $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
           $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
           $gfx = [System.Drawing.Graphics]::FromImage($bmp)
