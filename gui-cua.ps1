@@ -176,7 +176,7 @@ NAMED TUNNEL + ACCESS（穩定，推薦）：
   $quick = New-Object System.Windows.Forms.Button
   $quick.Text=L 'Start Quick Tunnel' '啟動 Quick Tunnel'; $quick.Size=New-Object System.Drawing.Size 190,42
   $quick.Location=New-Object System.Drawing.Point 20,428; Style-Button $quick $true
-  $quick.Add_Click({ Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $PSScriptRoot 'setup-tunnel.ps1'),'-Mode','Quick' })
+  $quick.Add_Click({ Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','RemoteSigned','-File',(Join-Path $PSScriptRoot 'setup-tunnel.ps1'),'-Mode','Quick' })
   $f.Controls.Add($quick)
   $named = New-Object System.Windows.Forms.Button
   $named.Text=L 'Save + start named tunnel' '保存並啟動 Named Tunnel'; $named.Size=New-Object System.Drawing.Size 220,42
@@ -184,7 +184,7 @@ NAMED TUNNEL + ACCESS（穩定，推薦）：
   $named.Add_Click({
     if (-not $tok.Text.Trim()) { [void][System.Windows.Forms.MessageBox]::Show((L 'Paste the tunnel token first (step 3).' '請先貼上 tunnel token（步驟 3）。'),'standby-cua'); return }
     Set-Content $tokenFile $tok.Text.Trim() -Encoding ascii
-    Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $PSScriptRoot 'setup-tunnel.ps1'),'-Mode','InstallAutostart'
+    Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','RemoteSigned','-File',(Join-Path $PSScriptRoot 'setup-tunnel.ps1'),'-Mode','InstallAutostart'
   })
   $f.Controls.Add($named)
   $dash = New-Object System.Windows.Forms.Button

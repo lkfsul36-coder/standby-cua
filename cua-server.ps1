@@ -8,7 +8,7 @@
 # consumes it and Start-Process -Verb RunAs (UAC still the owner). No standing admin.
 # Passwords: the owner types themselves. No Esc kill; chat stop -> session_revoke.
 $ErrorActionPreference = 'Stop'
-$Version = '0.2.7'
+$Version = '0.2.8'
 # Generic config 
 # Pairing mode (default): no token at install. GUI 'Add agent' shows a 6-digit
 # one-time code (10 min, 5 wrong attempts); agent POSTs /pair and receives its
@@ -145,39 +145,14 @@ function Assert-NotSystemPath($path) {
   if (Test-SystemPath $path) { throw 'system path (Windows/Program Files): needs admin_request + admin_run for that exact target' }
 }
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
-Add-Type @'
-using System; using System.Runtime.InteropServices; using System.Text; using System.Collections.Generic;
-public class PfWin {
-  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
-  [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
-  [DllImport("user32.dll")] public static extern void mouse_event(uint f,uint dx,uint dy,uint d,IntPtr e);
-  [DllImport("user32.dll")] public static extern uint SendInput(uint n, INPUT[] i, int sz);
-  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
-  [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h,StringBuilder s,int n);
-  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
-  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h,out RECT r);
-  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
-  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
-  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-  public delegate bool EnumProc(IntPtr h,IntPtr l);
-  [StructLayout(LayoutKind.Sequential)] public struct POINT{public int X,Y;}
-  [StructLayout(LayoutKind.Sequential)] public struct RECT{public int L,T,R,B;}
-  [StructLayout(LayoutKind.Sequential)] public struct INPUT{public uint type;public KEYBDINPUT ki;}
-  [StructLayout(LayoutKind.Sequential)] public struct KEYBDINPUT{public ushort wVk,wScan;public uint dwFlags,time;public IntPtr dwExtraInfo;}
-  public static void TypeText(string s){
-    foreach(char c in s){
-      var inp=new INPUT[2];
-      inp[0].type=1; inp[0].ki.wScan=(ushort)c; inp[0].ki.dwFlags=0x0004;
-      inp[1].type=1; inp[1].ki.wScan=(ushort)c; inp[1].ki.dwFlags=0x0004|0x0002;
-      SendInput(2,inp,Marshal.SizeOf(typeof(INPUT)));
-    }
-  }
-  public static void Key(ushort vk,bool up){
-    var inp=new INPUT[1]; inp[0].type=1; inp[0].ki.wVk=vk; inp[0].ki.dwFlags=up?2u:0u;
-    SendInput(1,inp,Marshal.SizeOf(typeof(INPUT)));
-  }
+# Native interop is loaded lazily/guarded: an AMSI block on native-win.ps1
+# must not take down the whole server (pairing/guide stay usable).
+$script:nativeOk = $false; $script:nativeError = ''
+try { . (Join-Path $PSScriptRoot 'native-win.ps1'); $script:nativeOk = $true }
+catch { $script:nativeError = $_.Exception.Message }
+function Assert-Native {
+  if (-not $script:nativeOk) { throw "native input unavailable (Defender may have blocked native-win.ps1): $script:nativeError" }
 }
-'@
 $VK = @{ enter=0x0D; esc=0x1B; escape=0x1B; tab=0x09; space=0x20; backspace=0x08; delete=0x2E; home=0x24; end=0x23;
   pageup=0x21; pagedown=0x22; up=0x26; down=0x28; left=0x25; right=0x27; ctrl=0x11; control=0x11; alt=0x12; shift=0x10;
   win=0x5B; f1=0x70;f2=0x71;f3=0x72;f4=0x73;f5=0x74;f6=0x75;f7=0x76;f8=0x77;f9=0x78;f10=0x79;f11=0x7A;f12=0x7B }
@@ -214,6 +189,7 @@ function Get-Shot($x,$y,$w,$h,$scale,$quality=70,$maxWidth=1280) {
   return [Convert]::ToBase64String($ms.ToArray())
 }
 function Get-Windows {
+  Assert-Native
   $list = New-Object System.Collections.ArrayList
   $cb = [PfWin+EnumProc]{ param($h,$l)
     if ([PfWin]::IsWindowVisible($h)) {
@@ -239,7 +215,7 @@ $guideCommandFile = Join-Path $PSScriptRoot 'guide-command.json'
 $controlFile = Join-Path $PSScriptRoot 'control.json'
 $controlPidFile = Join-Path $PSScriptRoot 'control-overlay.pid'
 function Start-Overlay([string]$mode) {
-  $proc = Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $PSScriptRoot 'overlay-cua.ps1'),'-Mode',$mode -PassThru -WindowStyle Hidden
+  $proc = Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','RemoteSigned','-File',(Join-Path $PSScriptRoot 'overlay-cua.ps1'),'-Mode',$mode -PassThru -WindowStyle Hidden
   return $proc
 }
 function Ensure-ControlOverlay($agent) {
@@ -332,7 +308,7 @@ function Invoke-Tool($name,$a,$agent) {
       if ($purpose.Length -gt 300) { throw 'purpose cap 300' }
       $reqFile=Join-Path $PSScriptRoot 'approval-request.json'
       Write-JsonFile $reqFile @{ agentId=$agent.id; agentName=$agent.name; purpose=$purpose; requested=(Get-Date).ToUniversalTime().ToString('o') }
-      Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $PSScriptRoot 'approve-popup-cua.ps1')
+      Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','RemoteSigned','-File',(Join-Path $PSScriptRoot 'approve-popup-cua.ps1')
       return @{ pending=$true; approved=(Test-AgentApproved $agent); note='popup on owner PC: choose Guide only or Control + duration (30m/2h/8h/forever), default No' } }
     'session_approve_chat' {
       # Owner approved in chat. duration_minutes: 30/120/480, or forever=true.
@@ -362,6 +338,16 @@ function Invoke-Tool($name,$a,$agent) {
     'guide_next' { return Invoke-GuideCommand 'next' $agent }
     'guide_close' { return Invoke-GuideCommand 'close' $agent }
     'guide_status' {
+      # Owner-pressed Do-this-step: overlay delegates the click here.
+      $gcmd = Read-JsonFile $guideCommandFile $null
+      if ($gcmd -and $gcmd.action -eq 'do_click') {
+        Remove-Item $guideCommandFile -Force -ErrorAction SilentlyContinue
+        Assert-Native; Assert-XY $gcmd.x $gcmd.y
+        [void][PfWin]::SetCursorPos([int]$gcmd.x,[int]$gcmd.y); Start-Sleep -Milliseconds 60
+        [PfWin]::mouse_event(0x0002,0,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 60
+        [PfWin]::mouse_event(0x0004,0,0,0,[IntPtr]::Zero)
+        Audit $name 'guide do_click (owner pressed Do this step)'
+      }
       $guide = Read-JsonFile $guideFile $null
       if (-not $guide) { return @{ active=$false } }
       $prog = Read-JsonFile $guideProgressFile $null
@@ -370,39 +356,39 @@ function Invoke-Tool($name,$a,$agent) {
         total=@($guide.steps).Count; status=$(if($prog){$prog.status}else{'unknown'}) } }
     'screen_info' { $s=Get-Screen; return @{ x=$s.X;y=$s.Y;width=$s.Width;height=$s.Height;
       monitors=@([System.Windows.Forms.Screen]::AllScreens | ForEach-Object { @{x=$_.Bounds.X;y=$_.Bounds.Y;width=$_.Bounds.Width;height=$_.Bounds.Height;primary=$_.Primary} }) } }
-    'cursor_pos' { $p=New-Object PfWin+POINT; [void][PfWin]::GetCursorPos([ref]$p); return @{x=$p.X;y=$p.Y} }
+    'cursor_pos' { Assert-Native; $p=New-Object PfWin+POINT; [void][PfWin]::GetCursorPos([ref]$p); return @{x=$p.X;y=$p.Y} }
     'screenshot' { return @{ image=(Get-Shot $a.x $a.y $a.w $a.h $a.scale $(if($a.quality){$a.quality}else{70}) $(if($a.max_width){$a.max_width}else{1280})); mime='image/jpeg' } }
     'window_screenshot' {
       $w = Get-Windows | Where-Object { $_.hwnd -eq [int64]$a.hwnd } | Select-Object -First 1
       if (-not $w) { throw 'window not found' }
       return @{ image=(Get-Shot $w.x $w.y $w.w $w.h $a.scale $(if($a.quality){$a.quality}else{70}) $(if($a.max_width){$a.max_width}else{1280})); mime='image/jpeg'; window=$w } }
-    'mouse_move' { Assert-XY $a.x $a.y; [void][PfWin]::SetCursorPos([int]$a.x,[int]$a.y); return @{ok=$true} }
-    'click' {
+    'mouse_move' { Assert-Native; Assert-XY $a.x $a.y; [void][PfWin]::SetCursorPos([int]$a.x,[int]$a.y); return @{ok=$true} }
+    'click' { Assert-Native;
       if ($null -ne $a.x) { Assert-XY $a.x $a.y; [void][PfWin]::SetCursorPos([int]$a.x,[int]$a.y); Start-Sleep -Milliseconds 60 }
       $btn = if ($a.button) { [string]$a.button } else { 'left' }
       $down,$up = switch($btn){ 'left'{0x0002,0x0004} 'right'{0x0008,0x0010} 'middle'{0x0020,0x0040} default{throw 'button left/right/middle'} }
       $n = if ($a.double) {2} else {1}
       for($i=0;$i -lt $n;$i++){ [PfWin]::mouse_event($down,0,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 40; [PfWin]::mouse_event($up,0,0,0,[IntPtr]::Zero); Start-Sleep -Milliseconds 80 }
       return @{ok=$true;button=$btn;double=[bool]$a.double} }
-    'drag' { Assert-XY $a.x1 $a.y1; Assert-XY $a.x2 $a.y2
+    'drag' { Assert-Native; Assert-XY $a.x1 $a.y1; Assert-XY $a.x2 $a.y2
       [void][PfWin]::SetCursorPos([int]$a.x1,[int]$a.y1); Start-Sleep -Milliseconds 60
       [PfWin]::mouse_event(0x0002,0,0,0,[IntPtr]::Zero)
       $steps=20; for($i=1;$i -le $steps;$i++){ [void][PfWin]::SetCursorPos([int]($a.x1+($a.x2-$a.x1)*$i/$steps),[int]($a.y1+($a.y2-$a.y1)*$i/$steps)); Start-Sleep -Milliseconds 15 }
       [PfWin]::mouse_event(0x0004,0,0,0,[IntPtr]::Zero); return @{ok=$true} }
-    'scroll' { if ($null -ne $a.x) { Assert-XY $a.x $a.y; [void][PfWin]::SetCursorPos([int]$a.x,[int]$a.y) }
+    'scroll' { Assert-Native; if ($null -ne $a.x) { Assert-XY $a.x $a.y; [void][PfWin]::SetCursorPos([int]$a.x,[int]$a.y) }
       $amt=[int]$a.amount; if ([Math]::Abs($amt) -gt 50) { throw 'amount -50..50' }
       [PfWin]::mouse_event(0x0800,0,0,[uint32]($amt*120),[IntPtr]::Zero); return @{ok=$true} }
-    'type_text' { $t=[string]$a.text; if ($t.Length -gt 2000) { throw 'text cap 2000' }
+    'type_text' { Assert-Native; $t=[string]$a.text; if ($t.Length -gt 2000) { throw 'text cap 2000' }
       Audit $name ("len="+$t.Length); [PfWin]::TypeText($t); return @{ok=$true;length=$t.Length} }
-    'key_press' { $vk=Get-Vk $a.key; [PfWin]::Key($vk,$false); Start-Sleep -Milliseconds 40; [PfWin]::Key($vk,$true); return @{ok=$true} }
-    'hotkey' { $keys=@($a.keys); if ($keys.Count -lt 1 -or $keys.Count -gt 5) { throw 'keys 1-5' }
+    'key_press' { Assert-Native; $vk=Get-Vk $a.key; [PfWin]::Key($vk,$false); Start-Sleep -Milliseconds 40; [PfWin]::Key($vk,$true); return @{ok=$true} }
+    'hotkey' { Assert-Native; $keys=@($a.keys); if ($keys.Count -lt 1 -or $keys.Count -gt 5) { throw 'keys 1-5' }
       $vks=@($keys | ForEach-Object { Get-Vk $_ })
       foreach($v in $vks){ [PfWin]::Key($v,$false); Start-Sleep -Milliseconds 30 }
       [array]::Reverse($vks); foreach($v in $vks){ [PfWin]::Key($v,$true) }
       return @{ok=$true} }
     'wait' { $ms=[int]$a.ms; if ($ms -lt 0 -or $ms -gt 30000) { throw 'ms 0-30000' }; Start-Sleep -Milliseconds $ms; return @{ok=$true} }
     'window_list' { return @{ windows=@(Get-Windows) } }
-    'window_focus' { $h=[IntPtr][int64]$a.hwnd; if (-not [PfWin]::SetForegroundWindow($h)) { throw 'focus failed' }; return @{ok=$true} }
+    'window_focus' { Assert-Native; $h=[IntPtr][int64]$a.hwnd; if (-not [PfWin]::SetForegroundWindow($h)) { throw 'focus failed' }; return @{ok=$true} }
     'uia_tree' {
       $depth = if ($a.depth) {[int]$a.depth} else {3}; if ($depth -lt 1 -or $depth -gt 6) { throw 'depth 1-6' }
       $root = [System.Windows.Automation.AutomationElement]::FromHandle([PfWin]::GetForegroundWindow())
@@ -467,7 +453,7 @@ function Invoke-Tool($name,$a,$agent) {
         $cmdHash=Get-Sha256Hex $cmd
         Write-JsonFile $pendFile @{ agentId=$agent.id; agentName=$agent.name; command=$cmd; pattern=$dangerPat; hash=$cmdHash; requested=(Get-Date).ToUniversalTime().ToString('o') }
         Audit $name "DANGEROUS pending pattern=$dangerPat"
-        Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $PSScriptRoot 'approve-dangerous-popup.ps1')
+        Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','RemoteSigned','-File',(Join-Path $PSScriptRoot 'approve-dangerous-popup.ps1')
         $deadline=(Get-Date).AddSeconds(90); $granted=$false
         while ((Get-Date) -lt $deadline) {
           Start-Sleep -Milliseconds 500
@@ -481,15 +467,18 @@ function Invoke-Tool($name,$a,$agent) {
       $timeout=if($a.timeout_ms){[int]$a.timeout_ms}else{30000}
       if ($timeout -lt 1000 -or $timeout -gt 120000) { throw 'timeout_ms 1000-120000' }
       Audit $name $cmd
+      $tmpScript=Join-Path ([IO.Path]::GetTempPath()) ('standby-cua-shell-'+[guid]::NewGuid().ToString('N')+'.ps1')
+      Set-Content -LiteralPath $tmpScript -Value $cmd -Encoding utf8
       $psi=New-Object System.Diagnostics.ProcessStartInfo
       $psi.FileName='powershell.exe'
-      $psi.Arguments='-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
+      $psi.Arguments='-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "'+$tmpScript+'"'
       $psi.UseShellExecute=$false; $psi.RedirectStandardOutput=$true; $psi.RedirectStandardError=$true; $psi.CreateNoWindow=$true
       if ($a.cwd) { $psi.WorkingDirectory=[string]$a.cwd }
       $proc=[System.Diagnostics.Process]::Start($psi)
       $outTask=$proc.StandardOutput.ReadToEndAsync(); $errTask=$proc.StandardError.ReadToEndAsync()
       if (-not $proc.WaitForExit($timeout)) { try{$proc.Kill()}catch{}; throw "shell timeout ${timeout}ms (killed)" }
       $out=$outTask.Result; $err=$errTask.Result
+      Remove-Item $tmpScript -Force -ErrorAction SilentlyContinue
       $cap=20000; $trunc=$false
       if ($out.Length -gt $cap) { $out=$out.Substring(0,$cap); $trunc=$true }
       if ($err.Length -gt $cap) { $err=$err.Substring(0,$cap); $trunc=$true }
@@ -552,7 +541,7 @@ function Invoke-Tool($name,$a,$agent) {
         return @{ pending=$false; granted=$true; hash=$grant.hash; expires=$grant.expires; note='owner setting: this agent admin always allowed (revocable in settings); UAC still owner' } }
       ($pending | ConvertTo-Json -Compress) | Set-Content $adminPendingFile -Encoding utf8
       Audit $name ("$kind $target reason=$reason")
-      Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $PSScriptRoot 'approve-admin-popup.ps1')
+      Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','RemoteSigned','-File',(Join-Path $PSScriptRoot 'approve-admin-popup.ps1')
       return @{ pending=$true; hash=$pending.hash; note='popup on the owner PC showing exact target+reason, default No; Yes = one-time 10min grant' } }
     'admin_approve_chat' { $kind=[string]$a.kind; $target=[string]$a.target; $reason=[string]$a.reason
       Assert-AdminTarget $kind $target
@@ -571,8 +560,9 @@ function Invoke-Tool($name,$a,$agent) {
       Remove-Item $adminGrantFile -Force -ErrorAction SilentlyContinue
       Audit $name ("CONSUMED grant $kind $target reason="+$grant.reason)
       if ($kind -eq 'app') { Start-Process -FilePath $target -Verb RunAs }
-      else { $enc=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($target))
-        Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-EncodedCommand',$enc -Verb RunAs }
+      else { $tmpScript=Join-Path ([IO.Path]::GetTempPath()) ('standby-cua-admin-'+[guid]::NewGuid().ToString('N')+'.ps1')
+        Set-Content -LiteralPath $tmpScript -Value $target -Encoding utf8
+        Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile','-ExecutionPolicy','RemoteSigned','-File',$tmpScript -Verb RunAs }
       return @{ ok=$true; kind=$kind; target=$target; note='UAC prompt still the owner; grant consumed (single use)' } }
     default { throw "unknown tool: $name" }
   }

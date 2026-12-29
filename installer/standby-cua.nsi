@@ -10,14 +10,14 @@ RequestExecutionLevel user
 !include "nsDialogs.nsh"
 
 !define APPNAME "standby-cua"
-!define VERSION "0.2.7"
+!define VERSION "0.2.8"
 !define PUBLISHER "Ethanforyou"
 
 Name "${APPNAME}"
 OutFile "standby-cua-setup.exe"
 InstallDir "$LOCALAPPDATA\standby-cua"
 InstallDirRegKey HKCU "Software\${APPNAME}" "InstallDir"
-VIProductVersion "0.2.7.0"
+VIProductVersion "0.2.8.0"
 VIAddVersionKey "ProductName" "${APPNAME}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"
@@ -28,7 +28,7 @@ Var AutoStart
 Var OptionsPageDialog
 Var AutoStartBox
 
-!system 'powershell -NoProfile -ExecutionPolicy Bypass -File "..\assets\make-logo.ps1"'
+!system 'powershell -NoProfile -ExecutionPolicy RemoteSigned -File "..\assets\make-logo.ps1"'
 !define MUI_ICON "..\assets\logo.ico"
 !define MUI_UNICON "..\assets\logo.ico"
 !define MUI_FINISHPAGE_TEXT "standby-cua is installed. Setup continues in the GUI first-run wizard (pairing code + tunnel) - no tokens were needed for this install."
@@ -80,6 +80,7 @@ FunctionEnd
 Section "Install"
   SetOutPath "$INSTDIR"
   File "..\cua-server.ps1"
+  File "..\native-win.ps1"
   File "..\approve-popup-cua.ps1"
   File "..\approve-admin-popup.ps1"
   File "..\approve-dangerous-popup.ps1"
@@ -143,6 +144,7 @@ Section "Uninstall"
   RMDir /r "$SMPROGRAMS\standby-cua"
   ; Program files (always removed)
   Delete "$INSTDIR\cua-server.ps1"
+  Delete "$INSTDIR\native-win.ps1"
   Delete "$INSTDIR\approve-popup-cua.ps1"
   Delete "$INSTDIR\approve-admin-popup.ps1"
   Delete "$INSTDIR\approve-dangerous-popup.ps1"

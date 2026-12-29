@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.8
+- Defender AMSI fix: removed `-EncodedCommand`/base64 command execution
+  (shell/admin now run a temp .ps1 file), replaced
+  `-ExecutionPolicy Bypass` with `RemoteSigned` everywhere, split user32
+  P/Invoke into `native-win.ps1` loaded guarded (an AMSI block there no
+  longer kills the server/GUI; input tools report unavailable), removed
+  `GetAsyncKeyState`/`mouse_event` from the overlay (WinForms mouse/
+  modifier state; Do-this-step click delegated to the server), and the
+  watchdog stops after 5 failures instead of restarting forever.
+  Long-term fix remains the Rust binary (no PowerShell/AMSI surface).
+
 ## 0.2.7
 - Fix GUI not opening after install: GUI windows no longer start at
   Opacity 0 (fade timer could leave them invisible); `open-gui.bat`

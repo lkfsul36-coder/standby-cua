@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $env:CUA_TOKEN = 'ci-test-token-not-a-secret'
 $env:CUA_PORT = '18799'
-$proc = Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $root 'cua-server.ps1') -PassThru -WindowStyle Hidden
+$proc = Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','RemoteSigned','-File',(Join-Path $root 'cua-server.ps1') -PassThru -WindowStyle Hidden
 try {
   $base = 'http://127.0.0.1:18799'
   $deadline = (Get-Date).AddSeconds(20); $health = $null

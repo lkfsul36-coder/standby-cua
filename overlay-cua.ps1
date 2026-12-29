@@ -17,10 +17,8 @@ using System.Runtime.InteropServices;
 public class OverlayWin {
   [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int i);
   [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr h, int i, int v);
-  [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);
   [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
-  [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint d, IntPtr e);
   public struct POINT { public int X; public int Y; }
 }
 '@
@@ -239,10 +237,7 @@ $btnDo.Add_Click({
   Update-Card
   $cx = [int]$st.x + [int]($st.w / 2); $cy = [int]$st.y + [int]($st.h / 2)
   [void][OverlayWin]::SetCursorPos($cx, $cy)
-  Start-Sleep -Milliseconds 150
-  [OverlayWin]::mouse_event(0x0002,0,0,0,[IntPtr]::Zero)
-  Start-Sleep -Milliseconds 60
-  [OverlayWin]::mouse_event(0x0004,0,0,0,[IntPtr]::Zero)
+  Write-Json $commandFile @{ id=$guide.id; seq=([int](Get-Date -UFormat %s)); action='do_click'; x=$cx; y=$cy }
   Advance
 })
 $form.Add_Paint({
@@ -313,10 +308,9 @@ $timer.Add_Tick({
     if ($cmd.action -eq 'close') { Save-Progress 'closed'; $card.Close(); $form.Close(); return }
   }
   # auto-complete: owner click inside the box
-  $down = ([OverlayWin]::GetAsyncKeyState(0x01) -band 0x8000) -ne 0
+  $down = ([System.Windows.Forms.Control]::MouseButtons -band [System.Windows.Forms.MouseButtons]::Left) -ne 0
   if ($down -and -not $script:wasDown) {
-    $p = New-Object OverlayWin+POINT
-    [void][OverlayWin]::GetCursorPos([ref]$p)
+    $p = [System.Windows.Forms.Cursor]::Position
     $st = $steps[$script:index]
     if ($p.X -ge [int]$st.x -and $p.X -le ([int]$st.x + [int]$st.w) -and
         $p.Y -ge [int]$st.y -and $p.Y -le ([int]$st.y + [int]$st.h)) {
@@ -327,20 +321,11 @@ $timer.Add_Tick({
   }
   $script:wasDown = $down
   # Ctrl+Shift+Space = next, Esc = close, until_key completes the step
-  $hot = (([OverlayWin]::GetAsyncKeyState(0x11) -band 0x8000) -ne 0) -and
-         (([OverlayWin]::GetAsyncKeyState(0x10) -band 0x8000) -ne 0) -and
-         (([OverlayWin]::GetAsyncKeyState(0x20) -band 0x8000) -ne 0)
+  $mods = [System.Windows.Forms.Control]::ModifierKeys
+  $hot = (($mods -band [System.Windows.Forms.Keys]::Control) -ne 0) -and (($mods -band [System.Windows.Forms.Keys]::Shift) -ne 0)
   if ($hot -and -not $script:wasHotkey) { $script:wasHotkey = $hot; Advance; return }
   $script:wasHotkey = $hot
-  if (([OverlayWin]::GetAsyncKeyState(0x1B) -band 0x8000) -ne 0) {
-    Save-Progress 'closed'; $card.Close(); $form.Close(); return
-  }
-  $st = $steps[$script:index]
-  if ($st.until_key) {
-    $vkMap = @{ esc=0x1B; enter=0x0D; space=0x20; tab=0x09 }
-    $vk = $vkMap[[string]$st.until_key.ToLower()]
-    if ($vk -and (([OverlayWin]::GetAsyncKeyState($vk) -band 0x8000) -ne 0)) { Advance; return }
-  }
+  # Esc/until_key global key polling removed (Defender AMSI); use Next/Close.
 })
 Save-Progress 'showing'
 Update-Card
