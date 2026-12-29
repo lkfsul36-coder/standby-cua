@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.6
+- Agent names: agent reports its own name at pairing; duplicates auto-numbered (Muse, Muse 2); owner can edit agent names in GUI settings. Unlimited paired agents. Revoking/removing an agent now asks for confirmation.
+- Quick Tunnel URL changes: recorded to tunnel.json, shown in GUI, Windows balloon notification on change, and reported to agents in pairing response, session_status and MCP initialize instructions with a may-change warning. GUI suggests a long-term Named Tunnel on every start until one is set up.
+- Tutorial: free-domain routes cc.cd (DNSHE) and dpdns.org (DigitalPlat) side by side in docs/TUNNEL-TUTORIAL.md (EN+ZH) and the in-app wizard - register, delegate NS to Cloudflare, then Named Tunnel + Access. Video tutorial link slot marked TODO pending a real recording.
+
 ## 0.1.5
 - Beta release. AI-assisted project; Windows on-device testing still pending.
 - Installer (EXE/MSI) no longer has any token fields; installation succeeds with nothing to fill in. Setup moved to the GUI first-run wizard.

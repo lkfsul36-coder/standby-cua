@@ -3,7 +3,7 @@
 standby-cua gives an approved agent full non-admin control of a Windows PC.
 Treat approval like handing someone your unlocked laptop.
 
-This is a beta, AI-assisted project (v0.1.5); Windows on-device testing is
+This is a beta, AI-assisted project (v0.1.6); Windows on-device testing is
 still pending. Review the code and start with a read-only task before
 trusting it with anything important.
 
@@ -21,7 +21,7 @@ trusting it with anything important.
 - **Per-agent tokens.** Each agent has its own token, sent as the
   `X-CUA-Token` header. Tokens are stored hashed at rest on the PC, so
   reading the local config does not reveal a usable token. Revoking an
-  agent in settings invalidates only that agent's token; other agents
+  agent in settings (with confirmation) invalidates only that agent's token; agent names are self-reported, duplicates auto-numbered, and owner-editable, so identity rests on the token, not the name; other agents
   are unaffected. There is no shared token to type into the installer.
 - **Queue and clipboard.** Only one approved agent controls the desktop
   at a time; others wait in a FIFO queue with read-only / screenshot /

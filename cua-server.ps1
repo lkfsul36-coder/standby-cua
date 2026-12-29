@@ -8,7 +8,7 @@
 # consumes it and Start-Process -Verb RunAs (UAC still the owner). No standing admin.
 # Passwords: the owner types themselves. No Esc kill; chat stop -> session_revoke.
 $ErrorActionPreference = 'Stop'
-$Version = '0.1.5'
+$Version = '0.1.6'
 # Generic config 
 # Pairing mode (default): no token at install. GUI 'Add agent' shows a 6-digit
 # one-time code (10 min, 5 wrong attempts); agent POSTs /pair and receives its
@@ -30,6 +30,7 @@ $agentsFile = Join-Path $PSScriptRoot 'agents.json'
 $settingsFile = Join-Path $PSScriptRoot 'settings.json'
 $pairingFile = Join-Path $PSScriptRoot 'pairing.json'
 $queueFile = Join-Path $PSScriptRoot 'queue.json'
+$tunnelFile = Join-Path $PSScriptRoot 'tunnel.json'
 function Get-Sha256Hex([string]$text) {
   $sha=[System.Security.Cryptography.SHA256]::Create()
   return ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($text)))).Replace('-','').ToLower()
@@ -63,6 +64,23 @@ function Resolve-Agent($headerToken) {
   $hash=Get-Sha256Hex $headerToken
   foreach($a in (Get-Agents)) { if ($a.tokenHash -eq $hash) { return $a } }
   return $null
+}
+function Get-TunnelInfo {
+  # Written by setup-tunnel.ps1 when a tunnel starts. Quick Tunnel URLs
+  # change on every restart; tell agents in advance (Q53).
+  $t=Read-JsonFile $tunnelFile $null
+  if (-not $t) { return @{ mode='none'; url=$null; stable=$false;
+    note='No tunnel recorded. If you connected via a Quick Tunnel (*.trycloudflare.com), its URL may change on restart; ask the owner for the new URL or use a Named Tunnel for a stable URL.' } }
+  $stable = ($t.mode -eq 'named')
+  return @{ mode=[string]$t.mode; url=$t.url; stable=$stable;
+    note=$(if($stable){'Named Tunnel: stable URL.'}else{'Quick Tunnel URL may change on restart; do not hard-code it. Ask the owner for the new URL, or use a Named Tunnel for a stable URL.'}) }
+}
+function Get-UniqueAgentName($requested,$agents) {
+  # Q48 agent reports its own name; Q49 duplicates auto-numbered.
+  $base=([string]$requested).Trim(); if (-not $base) { $base='agent' }
+  $taken=@($agents | ForEach-Object { [string]$_.name })
+  if ($base -notin $taken) { return $base }
+  $n=2; while (("$base $n") -in $taken) { $n++ }; return "$base $n"
 }
 function Get-Queue { $q=Read-JsonFile $queueFile @(); if ($null -eq $q) { return @() }; return @($q) }
 function Save-Queue($q) { Write-JsonFile $queueFile @($q) }
@@ -237,7 +255,7 @@ function Invoke-Tool($name,$a,$agent) {
     foreach($k in @('y','y1','y2')){ if($null -ne $a.$k){ $a.$k=[int]($vs.Y + $a.$k/1000*$vs.Height) } }
   }
   switch ($name) {
-    'session_status' { return @{ approved=(Test-AgentApproved $agent); agent=$agent.name; controller=(Get-ControllerId); queue=@(Get-Queue | ForEach-Object { $_.agentId }) } }
+    'session_status' { return @{ approved=(Test-AgentApproved $agent); agent=$agent.name; controller=(Get-ControllerId); queue=@(Get-Queue | ForEach-Object { $_.agentId }); tunnel=(Get-TunnelInfo) } }
     'session_request' {
       $purpose=[string]$a.purpose; if (-not $purpose) { $purpose='see and control this PC' }
       if ($purpose.Length -gt 300) { throw 'purpose cap 300' }
@@ -531,7 +549,7 @@ while ($listener.IsListening) {
   $req=$ctx.Request; $res=$ctx.Response
   try {
     if ($req.Url.AbsolutePath -eq '/health') {
-      $hb=[Text.Encoding]::UTF8.GetBytes((@{ok=$true;version=$Version;approved=(Test-AnyApproved)} | ConvertTo-Json -Compress))
+      $hb=[Text.Encoding]::UTF8.GetBytes((@{ok=$true;version=$Version;approved=(Test-AnyApproved);tunnel=(Get-TunnelInfo)} | ConvertTo-Json -Compress))
       $res.ContentType='application/json'; $res.OutputStream.Write($hb,0,$hb.Length); $res.Close(); continue }
     if ($req.Url.AbsolutePath -eq '/pair') {
       # Exchange 6-digit pairing code (GUI Add agent; 10-min, one-time,
@@ -557,14 +575,15 @@ while ($listener.IsListening) {
       $buf=New-Object byte[] 32; $rng.GetBytes($buf)
       $agentToken=([BitConverter]::ToString($buf)).Replace('-','').ToLower()
       $agentId=[guid]::NewGuid().ToString('N').Substring(0,12)
-      $agents=@(Get-Agents)
+      $agents=@(Get-Agents)  # Q50: unlimited paired agents, no cap
+      $agentName=Get-UniqueAgentName $agentName $agents
       $agents += [pscustomobject]@{ id=$agentId; name=$agentName; tokenHash=(Get-Sha256Hex $agentToken);
         created=(Get-Date).ToUniversalTime().ToString('o'); approvalMode='none'; approvedUntil=$null;
         adminAlways=$false; dangerousDontAsk=$false }
       Save-Agents $agents
       Audit 'pair' "agent paired name=$agentName id=$agentId"
       $pb=[Text.Encoding]::UTF8.GetBytes((@{ok=$true;agent_id=$agentId;agent_name=$agentName;token=$agentToken;
-        note='store token in secret store; send as X-CUA-Token; still LOCKED until owner approves session_request'} | ConvertTo-Json -Compress))
+        note='store token in secret store; send as X-CUA-Token; still LOCKED until owner approves session_request'; tunnel=(Get-TunnelInfo)} | ConvertTo-Json -Compress))
       $res.ContentType='application/json'; $res.OutputStream.Write($pb,0,$pb.Length); $res.Close(); continue }
     if ($req.Url.AbsolutePath -ne '/mcp') { $res.StatusCode=404; throw 'POST /mcp or /pair only' }
     $script:currentAgent = Resolve-Agent $req.Headers['X-CUA-Token']
@@ -575,7 +594,7 @@ while ($listener.IsListening) {
     $result=$null; $err=$null
     try {
       switch ($rpc.method) {
-        'initialize' { $result=@{protocolVersion='2025-03-26';capabilities=@{tools=@{}};serverInfo=@{name='standby-cua';version=$Version}} }
+        'initialize' { $ti=Get-TunnelInfo; $result=@{protocolVersion='2025-03-26';capabilities=@{tools=@{}};serverInfo=@{name='standby-cua';version=$Version};instructions=('Locked until owner approves. Tunnel mode='+$ti.mode+' url='+$ti.url+'. '+$ti.note)} }
         'ping' { $result=@{} }
         'tools/list' { $result=@{tools=$Tools} }
         'tools/call' {

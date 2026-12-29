@@ -58,6 +58,60 @@ code, or agent token into a public page, an issue, or a git commit.
 3. Wait until the domain shows as **Active** in Cloudflare. DNS for the
    domain is now managed in Cloudflare → your domain → **DNS**.
 
+### No domain? Free domain: cc.cd or dpdns.org (side by side)
+
+A Named Tunnel needs a domain whose DNS you control on Cloudflare.
+Quick Tunnel needs none, but its URL changes on every restart: standby-cua
+shows the current URL in the GUI, sends a Windows notification when it
+changes, and tells connected agents (pairing response, `session_status`,
+MCP `initialize` instructions) that it may change. The GUI also suggests
+a long-term Named Tunnel on every start until one is set up.
+
+Both free options below are public-suffix domains: the name you register
+(e.g. `yourname.cc.cd`) can be delegated by nameserver (NS) to Cloudflare
+and added there as its own zone on the Free plan. Pick either; they are
+equivalent for standby-cua. Free domains usually need periodic free
+renewal and can be reclaimed if abused - check the provider's terms and
+expiry in its console. standby-cua does not run its own subdomain service.
+
+**Option 1: cc.cd via DNSHE**
+
+1. Go to <https://dnshe.com> (console: <https://my.dnshe.com>), sign up
+   (email verification code; avoid VPN if registration is rejected).
+2. Open **Free Domains -> Register now**, choose suffix **cc.cd**, enter
+   your prefix, confirm registration of `yourname.cc.cd`.
+3. In Cloudflare, **Add a domain**, enter `yourname.cc.cd`, choose the
+   **Free** plan; Cloudflare shows two nameservers.
+4. Back in the DNSHE console, open the domain's DNS server / nameserver
+   settings, replace the entries with Cloudflare's two nameservers
+   (one per line, force-replace if offered), and save.
+5. In Cloudflare click **I've updated my nameservers** and wait until the
+   zone shows **Active**. Then continue at "2. Open Zero Trust" below,
+   using e.g. hostname `cua.yourname.cc.cd`.
+
+**Option 2: dpdns.org via DigitalPlat**
+
+1. Go to <https://domain.digitalplat.org>, register/sign in at the
+   dashboard <https://dash.domain.digitalplat.org> (GitHub sign-in is
+   offered and can speed verification).
+2. Register a domain: enter your label, choose suffix **.dpdns.org**,
+   check availability, and complete checkout/registration of
+   `yourname.dpdns.org`.
+3. In Cloudflare, **Add a domain**, enter `yourname.dpdns.org`, choose
+   the **Free** plan; Cloudflare shows two nameservers.
+4. In the DigitalPlat dashboard, open the domain's **Nameservers** tab,
+   set NS1/NS2 to Cloudflare's two nameservers (leave extras empty),
+   and click **Update nameservers**.
+5. Wait for propagation (minutes to 48 hours) until Cloudflare shows the
+   zone **Active**. Then continue at "2. Open Zero Trust" below, using
+   e.g. hostname `cua.yourname.dpdns.org`.
+
+### Video tutorial
+
+TODO: video link slot reserved. A real screen recording (install ->
+pairing -> tunnel -> approve -> lock) is pending; no placeholder/fake
+video is published. Text steps above are the current tutorial.
+
 ### 2. Open Zero Trust
 
 1. In the Cloudflare dashboard, open **Zero Trust** from the left menu.
@@ -267,6 +321,54 @@ the Access headers differ.
    域名註冊商處把 nameserver 改為 Cloudflare 顯示的兩個。
 3. 等域名在 Cloudflare 中顯示為 **Active**。之後域名的 DNS 在
    Cloudflare → 你的域名 → **DNS** 中管理。
+
+### 沒有域名？免費域名：cc.cd 或 dpdns.org（並列）
+
+Named Tunnel 需要一個由你在 Cloudflare 控制 DNS 的域名。Quick Tunnel
+不用域名，但 URL 每次重啟會變：standby-cua 會在 GUI 顯示目前 URL、
+變更時發 Windows 通知，並在配對回應、`session_status`、MCP
+`initialize` 說明中告訴 agent URL 可能改變。未設定 Named Tunnel 前，
+GUI 每次啟動都會建議改用長期 Named Tunnel。
+
+以下兩個免費選項都是公開後綴域名：你註冊的名字（例如
+`yourname.cc.cd`）可把 NS 委派到 Cloudflare，在 Cloudflare 以 Free
+plan 作為獨立 zone 加入。任選其一，對 standby-cua 效果相同。免費域名
+通常要定期免費續期，濫用可能被回收，請在控制台確認條款和到期日。
+standby-cua 不自建子域名服務。
+
+**選項 1：cc.cd（DNSHE）**
+
+1. 到 <https://dnshe.com>（控制台 <https://my.dnshe.com>）註冊
+   （電郵驗證碼；註冊被拒時避免使用 VPN）。
+2. 開 **Free Domains -> Register now**，選後綴 **cc.cd**，輸入前綴，
+   確認註冊 `yourname.cc.cd`。
+3. 在 Cloudflare **Add a domain** 輸入 `yourname.cc.cd`，選 **Free**
+   plan；Cloudflare 會顯示兩個 nameserver。
+4. 回 DNSHE 控制台，開該域名的 DNS server／nameserver 設定，換成
+   Cloudflare 的兩個 nameserver（每行一個，如有 force-replace 請勾選），保存。
+5. 在 Cloudflare 按 **I've updated my nameservers**，等 zone 顯示
+   **Active**。然後續下面「2. 打開 Zero Trust」，hostname 例如
+   `cua.yourname.cc.cd`。
+
+**選項 2：dpdns.org（DigitalPlat）**
+
+1. 到 <https://domain.digitalplat.org>，在控制台
+   <https://dash.domain.digitalplat.org> 註冊／登入（可用 GitHub
+   登入，驗證較快）。
+2. 註冊域名：輸入名稱、選後綴 **.dpdns.org**、查可用性，完成
+   `yourname.dpdns.org` 註冊。
+3. 在 Cloudflare **Add a domain** 輸入 `yourname.dpdns.org`，選
+   **Free** plan；Cloudflare 會顯示兩個 nameserver。
+4. 在 DigitalPlat 控制台開該域名 **Nameservers** 分頁，NS1/NS2 填
+   Cloudflare 的兩個 nameserver（其餘留空），按 **Update nameservers**。
+5. 等傳播（數分鐘至 48 小時）至 Cloudflare zone 顯示 **Active**。
+   然後續下面「2. 打開 Zero Trust」，hostname 例如
+   `cua.yourname.dpdns.org`。
+
+### 影片教學
+
+TODO：影片連結位置預留。真實錄影（安裝 -> 配對 -> tunnel -> 批准 ->
+鎖定）待完成；不發布假影片。目前以以上圖文步驟為準。
 
 ### 2. 打開 Zero Trust
 

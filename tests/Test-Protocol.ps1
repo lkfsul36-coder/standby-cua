@@ -40,6 +40,11 @@ try {
   $body2=@{jsonrpc='2.0';id=2;method='tools/call';params=@{name='session_status';arguments=@{}}}|ConvertTo-Json -Depth 6
   $st2=Invoke-RestMethod "$base/mcp" -Method Post -Headers $headers2 -Body $body2 -ContentType 'application/json'
   if ($st2.result.content[0].text -notmatch 'false') { throw 'paired agent must start locked' }
+  if (-not $pair.tunnel.note) { throw 'pairing must report tunnel URL may-change note' }
+  @{salt=$salt;codeHash=(Sha256Hex ($salt+':123456'));expires=(Get-Date).AddMinutes(10).ToUniversalTime().ToString('o');attempts=0} |
+    ConvertTo-Json | Set-Content (Join-Path $root 'pairing.json') -Encoding utf8
+  $pair2 = Invoke-RestMethod "$base/pair" -Method Post -Body (@{code='123456';agent_name='TestAgent'}|ConvertTo-Json) -ContentType 'application/json'
+  if ($pair2.agent_name -ne 'TestAgent 2') { throw "duplicate name must auto-number, got $($pair2.agent_name)" }
   Write-Host "Pairing OK: wrong-code rejected, per-agent token issued, locked by default"
   Write-Host "Protocol mock OK: $($names.Count) tools, locked by default, version $($health.version)"
 } finally {

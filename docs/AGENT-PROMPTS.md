@@ -36,6 +36,12 @@ once and gets its own permanent per-agent token:
    The two `CF-Access-*` headers are only needed behind a Named Tunnel
    with Cloudflare Access; omit them for a Quick Tunnel or a local
    connection.
+   Your reported `agent_name` is kept; duplicates are auto-numbered
+   (`Muse`, `Muse 2`). The owner can rename you in GUI settings.
+   There is no limit on paired agents. The response also reports the
+   current tunnel mode/URL: a Quick Tunnel URL may change on restart -
+   do not hard-code it; check `session_status` for the current URL and
+   prefer a Named Tunnel for a stable URL.
 3. Store the token from the response in your secret store. Never echo it
    in chat, print it in logs, or commit it. If it is lost or revoked,
    ask the owner for a new pairing code and pair again.

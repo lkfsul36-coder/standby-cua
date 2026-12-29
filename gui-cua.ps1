@@ -13,6 +13,7 @@ $pairingFile = Join-Path $PSScriptRoot 'pairing.json'
 $queueFile = Join-Path $PSScriptRoot 'queue.json'
 $logFile = Join-Path $PSScriptRoot 'cua-audit.log'
 $tokenFile = Join-Path $PSScriptRoot 'token.txt'
+$tunnelFile = Join-Path $PSScriptRoot 'tunnel.json'
 function Read-Json($path,$default) {
   if (-not (Test-Path $path)) { return $default }
   try { return (Get-Content $path -Raw | ConvertFrom-Json) } catch { return $default }
@@ -103,6 +104,11 @@ NAMED TUNNEL + ACCESS (stable, recommended):
 4. Tunnel -> Public Hostname -> Add: Subdomain cua, Domain your-domain.com, Type HTTP, URL 127.0.0.1:18766. Save.
 5. Zero Trust -> Access -> Applications -> Add self-hosted app for cua.your-domain.com. Policy: Allow your email. For the agent: Access -> Service Auth -> create service token, add policy Action=Service Auth with that token.
 6. Agent URL: https://cua.your-domain.com/mcp with CF-Access-Client-Id/Secret headers + X-CUA-Token (per-agent token from pairing).
+No domain? Free options side by side (full steps in the guide):
+- cc.cd (DNSHE, dnshe.com): register free xxx.cc.cd, delegate its NS to Cloudflare.
+- dpdns.org (DigitalPlat, domain.digitalplat.org): register free xxx.dpdns.org, delegate its NS to Cloudflare.
+Then add the domain in Cloudflare (Free plan) and continue at step 2.
+Video tutorial: TODO - link slot reserved, real recording pending (not a fake video).
 Full guide: docs\TUNNEL-TUTORIAL.md in the install folder / on GitHub.
 "@ @"
 QUICK TUNNEL（預設試用）：不用 Cloudflare 帳號，立即有臨時 https://*.trycloudflare.com URL。按「啟動 Quick Tunnel」，把窗口顯示的 URL 給 agent。每次重啟 URL 會變。
@@ -114,6 +120,11 @@ NAMED TUNNEL + ACCESS（穩定，推薦）：
 4. Tunnel -> Public Hostname -> Add：Subdomain cua、Domain your-domain.com、Type HTTP、URL 127.0.0.1:18766。Save。
 5. Zero Trust -> Access -> Applications -> 新增 self-hosted app（cua.your-domain.com）。Policy：Allow 你的 email。Agent 用：Access -> Service Auth 建立 service token，加 Action=Service Auth 的 policy。
 6. Agent URL：https://cua.your-domain.com/mcp，加 CF-Access-Client-Id/Secret + X-CUA-Token（配對得到的 per-agent token）。
+沒有域名？免費選項並列（完整步驟見教學）：
+- cc.cd（DNSHE，dnshe.com）：免費註冊 xxx.cc.cd，把 NS 委派到 Cloudflare。
+- dpdns.org（DigitalPlat，domain.digitalplat.org）：免費註冊 xxx.dpdns.org，把 NS 委派到 Cloudflare。
+之後在 Cloudflare 加入域名（Free plan），再續步驟 2。
+影片教學：TODO - 連結位置預留，真實錄影待完成（不是假影片）。
 完整教學：安裝目錄 docs\TUNNEL-TUTORIAL.md／GitHub。
 "@
   $f.Controls.Add($box)
@@ -195,8 +206,20 @@ function Show-Settings {
     @{ t=(L 'Approve 2 hours' '批准 2 小時'); x=424; y=272; a={ Update-Agent { param($ag) $ag.approvalMode='duration'; $ag.approvedUntil=(Get-Date).AddHours(2).ToUniversalTime().ToString('o') } } },
     @{ t=(L 'Toggle admin-always' '切換管理員永遠允許'); x=20; y=326; a={ Update-Agent { param($ag) $ag.adminAlways = -not [bool]$ag.adminAlways } } },
     @{ t=(L 'Toggle dangerous dont-ask' '切換危險指令不要再問'); x=222; y=326; a={ Update-Agent { param($ag) $ag.dangerousDontAsk = -not [bool]$ag.dangerousDontAsk } } },
-    @{ t=(L 'Remove agent' '移除 agent'); x=424; y=326; a={
+    @{ t=(L 'Edit agent name' '編輯 agent 名稱'); x=424; y=326; a={
         $sel=Selected-Agent; if ($sel) {
+          Add-Type -AssemblyName Microsoft.VisualBasic
+          $new=[Microsoft.VisualBasic.Interaction]::InputBox((L 'Agent name (duplicates auto-numbered):' 'Agent 名稱（重名自動編號）：'),'standby-cua',$sel.name)
+          if ($new -and $new.Trim()) {
+            $agents=@(Read-Json $agentsFile @()); $base=$new.Trim()
+            $taken=@($agents | Where-Object { $_.id -ne $sel.id } | ForEach-Object { [string]$_.name })
+            $final=$base; $n=2; while ($final -in $taken) { $final="$base $n"; $n++ }
+            foreach ($ag in $agents) { if ($ag.id -eq $sel.id) { $ag.name=$final } }
+            Write-Json $agentsFile $agents; Refresh-List } } } },
+    @{ t=(L 'Revoke agent (remove)' '撤銷 agent（移除）'); x=424; y=380; a={
+        $sel=Selected-Agent; if ($sel) {
+          $r=[System.Windows.Forms.MessageBox]::Show((L "Revoke agent '$($sel.name)'? Its token stops working and it must pair again." "撤銷 agent「$($sel.name)」？其 token 即失效，須重新配對。"),'standby-cua','YesNo','Warning','Button2')
+          if ($r -ne 'Yes') { return }
           Write-Json $agentsFile @(@(Read-Json $agentsFile @()) | Where-Object { $_.id -ne $sel.id })
           Write-Json $queueFile @(@(Read-Json $queueFile @()) | Where-Object { $_.agentId -ne $sel.id })
           Refresh-List } } }
@@ -211,7 +234,7 @@ function Show-Settings {
   # Queue-jump with 5-second cooldown confirm (Q30)
   $jump = New-Object System.Windows.Forms.Button
   $jump.Text=L 'Queue-jump selected to front (5s cooldown)' '插隊：選取的 agent 到最前（5 秒冷卻）'
-  $jump.Size=New-Object System.Drawing.Size 420,42; $jump.Location=New-Object System.Drawing.Point 20,382
+  $jump.Size=New-Object System.Drawing.Size 392,42; $jump.Location=New-Object System.Drawing.Point 20,380
   Style-Button $jump $true
   $jump.Add_Click({
     $sel=Selected-Agent; if (-not $sel) { return }
@@ -317,7 +340,7 @@ $subtitle.TextAlign='MiddleCenter'; $subtitle.Size=New-Object System.Drawing.Siz
 $subtitle.Location=New-Object System.Drawing.Point 20,220
 $form.Controls.Add($subtitle)
 $detail = New-Object System.Windows.Forms.Label
-$detail.TextAlign='MiddleCenter'; $detail.Size=New-Object System.Drawing.Size 360,30
+$detail.TextAlign='MiddleCenter'; $detail.Size=New-Object System.Drawing.Size 360,44
 $detail.Location=New-Object System.Drawing.Point 20,268
 $form.Controls.Add($detail)
 function New-Btn($text,$x,$y,$w,$primary,$action) {
@@ -360,7 +383,9 @@ function Update-Status {
       $status.Text=L 'Locked standby' '鎖定待命'
       $subtitle.Text=L 'Agents may connect, but see/control nothing until you approve.' 'Agent 可連入，但批准前看不到也控制不了。'
     }
-    $detail.Text = "v$($h.version)  127.0.0.1:$Port  agents=$($agents.Count)"
+    $tun=Read-Json $tunnelFile $null
+    $tunTxt = if ($tun -and $tun.url) { "$($tun.mode): $($tun.url)" } else { L 'no tunnel recorded' '未記錄 tunnel' }
+    $detail.Text = "v$($h.version)  agents=$($agents.Count)`n$tunTxt" 
   } catch {
     $script:dotColor=[System.Drawing.Color]::Gray
     $status.Text=L 'Offline' '離線'
@@ -370,6 +395,10 @@ function Update-Status {
   $dot.Invalidate()
 }
 Apply-Theme
+$tun0=Read-Json $tunnelFile $null
+if (-not $tun0 -or $tun0.mode -ne 'named') {
+  $subtitle.Text = L 'Tip: set up a long-term Named Tunnel for a stable URL (Quick Tunnel URL changes on restart).' '建議：設定長期 Named Tunnel 取得穩定 URL（Quick Tunnel URL 重啟會變）。'
+}
 if ($Wizard -or -not (Test-Path $settingsFile)) { Show-Wizard }
 Update-Status
 $timer=New-Object System.Windows.Forms.Timer; $timer.Interval=3000

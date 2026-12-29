@@ -48,6 +48,24 @@ function Test-Health {
   }
 }
 
+$tunnelFile = Join-Path $PSScriptRoot 'tunnel.json'
+function Save-TunnelState($mode,$url) {
+  $prev=$null; try { $prev=(Get-Content $tunnelFile -Raw | ConvertFrom-Json) } catch {}
+  @{ mode=$mode; url=$url; updated=(Get-Date).ToUniversalTime().ToString('o') } |
+    ConvertTo-Json | Set-Content $tunnelFile -Encoding utf8
+  if ($mode -eq 'quick' -and $url -and $prev.url -ne $url) {
+    # Windows notification + GUI reads tunnel.json; agents get it via
+    # session_status / pairing / initialize (Q53).
+    try {
+      Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+      $ni=New-Object System.Windows.Forms.NotifyIcon
+      $ni.Icon=[System.Drawing.SystemIcons]::Information; $ni.Visible=$true
+      $ni.ShowBalloonTip(8000,'standby-cua Quick Tunnel URL changed',
+        "$url  (temporary; use a Named Tunnel for a stable URL)",'Info')
+      Start-Sleep -Seconds 2; $ni.Dispose()
+    } catch {}
+  }
+}
 function Start-Quick {
   $cf = Get-Cloudflared
   Test-Health
@@ -59,7 +77,11 @@ function Start-Quick {
   Write-Host 'URL is unstable and dies when this window closes. Ctrl+C to stop.'
   Write-Host 'For a stable URL use -Mode Named (own domain + Access).'
   Write-Host ''
-  & $cf tunnel --url "http://127.0.0.1:$Port"
+  # Parse cloudflared output so the current URL is recorded/notified.
+  & $cf tunnel --url "http://127.0.0.1:$Port" 2>&1 | ForEach-Object {
+    Write-Host $_
+    if ("$_" -match 'https://[a-z0-9-]+\.trycloudflare\.com') { Save-TunnelState 'quick' $Matches[0] }
+  }
 }
 
 function Show-NamedGuide {
@@ -109,7 +131,7 @@ function Start-Named {
   if (-not $token) { throw 'token.txt is empty - see guide: run without token.txt' }
   Test-Health
   Write-Host "Named tunnel -> http://127.0.0.1:$Port (Ctrl+C to stop)"
-  if ($Hostname) { Write-Host "Stable URL: https://$Hostname/mcp" }
+  if ($Hostname) { Write-Host "Stable URL: https://$Hostname/mcp"; Save-TunnelState 'named' "https://$Hostname" } else { Save-TunnelState 'named' $null }
   & $cf tunnel run --token $token
 }
 
