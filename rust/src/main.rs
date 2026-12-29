@@ -15,7 +15,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 #[cfg(feature = "gui")]
 mod gui;
 
-const VERSION: &str = "0.3.1";
+const VERSION: &str = "0.3.2";
 const TOOLS_JSON: &str = include_str!("tools.json");
 static LOCK: Mutex<()> = Mutex::new(());
 const FREE: &[&str] = &["session_status","session_request","session_approve_chat","session_revoke","guide_status"];

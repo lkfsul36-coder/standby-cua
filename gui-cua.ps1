@@ -309,7 +309,7 @@ function Show-Pairing {
   Init-Form $f 520 496 (L 'Add agent - pairing code' '新增 agent - 配對碼')
   $f.TopMost=$true
   [void](Add-Header $f (L 'Add your agent' '新增你的 agent') `
-    (L 'Give this code to your agent within 10 minutes.' '10 分鐘內把配對碼給你的 agent。') `
+    (L 'Copy the prompt and paste it to your agent within 10 minutes.' '10 分鐘內複製提示並貼給你的 agent。') `
     (L 'Locked' '已鎖定') '#EF4444')
   $card=New-Card $f 28 100 464 128
   $spaced = ($code.ToCharArray() -join ' ')
@@ -319,7 +319,7 @@ function Show-Pairing {
   [void](New-Lbl $f (L "Your agent sends POST /pair with this code and its name to this PC's standby-cua URL, stores the returned token, and sends it as X-CUA-Token. It stays locked until you approve on this PC." "Agent 把配對碼和名稱以 POST /pair 送到這台電腦的 standby-cua URL，保存回傳的 token，之後以 X-CUA-Token 發送。在你於這台電腦批准前，它一直保持鎖定。") `
     28 248 464 84 10.5 $false 'sub' 'left' 'bg')
   $script:pairCode=$code
-  $copy=New-Btn $f (L 'Copy code' '複製配對碼') 28 342 224 50 $true {
+  $copy=New-Btn $f (L 'Copy code' '複製配對碼') 268 342 224 50 $false {
     [System.Windows.Forms.Clipboard]::SetText($script:pairCode)
     $this.Text = L 'Copied!' '已複製!'
     $tm=New-Object System.Windows.Forms.Timer; $tm.Interval=1800
@@ -327,20 +327,20 @@ function Show-Pairing {
     $tm.Add_Tick({ $btn.Text = L 'Copy code' '複製配對碼'; $tm.Stop(); $tm.Dispose() }.GetNewClosure())
     $tm.Start()
   } 'bg'
-  $promptBtn=New-Btn $f (L 'Copy agent prompt' '複製 agent 提示') 268 342 224 50 $false {
+  $promptBtn=New-Btn $f (L 'Copy prompt' '複製提示') 28 342 224 50 $true {
     $url='https://YOUR-TUNNEL-URL'
     try { $tj=Get-Content (Join-Path $PSScriptRoot 'tunnel.json') -Raw | ConvertFrom-Json; if ($tj.url) { $url=$tj.url } } catch {}
-    $prompt = "Connect to my standby-cua computer-use MCP server.`n1. Pair (10 min, one-time): POST $url/pair with JSON {`"code`":`"$($script:pairCode)`",`"agent_name`":`"<your name>`"} - save the returned token, never share it.`n2. Add MCP server (Streamable HTTP): URL $url/mcp with header X-CUA-Token: <token from step 1>.`n3. Call session_status, then session_request with your purpose. I must approve on my PC (Guide = you point, I click; Control = you operate). You start locked."
+    $prompt = "Connect to my standby-cua computer-use MCP server.`n1. Pair (10 min, one-time): POST $url/pair with JSON {`"code`":`"$($script:pairCode)`",`"agent_name`":`"<your name>`"} - save the returned token, never share it.`n2. Add MCP server (Streamable HTTP): URL $url/mcp with header X-CUA-Token: <token from step 1>.`n3. Call session_status, then session_request with your purpose. I must approve on my PC (Guide = you point, I click; Control = you operate). You start locked.`n`nHow to control (read this):`n- Tools: call tools/list after connecting (40 tools: session_status/session_request/session_revoke, screen_capture, click/click_text/type/key/scroll/drag, guide_show/guide_next/guide_close/guide_status, shell/file/process/clipboard/window tools).`n- Guide vs Control: Guide = you point with guide_show (highlight + step card), the user clicks; Control = you operate directly. Ask for the mode you need in session_request; the user chooses and can switch/lock any time.`n- Screenshot first: always screen_capture before acting and after each action to verify; never click blind. Prefer click_text/UI elements over raw coordinates when available.`n- Approval: you start locked; nothing runs until the user approves on the PC (name + purpose shown). Approval expires (default 2h); admin actions need separate one-time approval with a 5s cooldown; dangerous shell commands need extra approval.`n- Orange cursor/frame: while you guide or control, an orange frame and orange AI cursor show the user exactly where you are acting; they disappear when locked.`n- Audit: every action is logged (text only, 30 days) with your agent name.`n- Revoke: the user can lock/revoke you instantly in the GUI/tray or by saying stop; call session_revoke yourself when finished. If a call returns LOCKED, stop and ask the user to approve again."
     [System.Windows.Forms.Clipboard]::SetText($prompt)
     $this.Text = L 'Copied!' '已複製!'
     $tm=New-Object System.Windows.Forms.Timer; $tm.Interval=1800
     $btn=$this
-    $tm.Add_Tick({ $btn.Text = L 'Copy agent prompt' '複製 agent 提示'; $tm.Stop(); $tm.Dispose() }.GetNewClosure())
+    $tm.Add_Tick({ $btn.Text = L 'Copy prompt' '複製提示'; $tm.Stop(); $tm.Dispose() }.GetNewClosure())
     $tm.Start()
   } 'bg'
   $close=New-Btn $f (L 'Close' '關閉') 28 402 464 44 $false $null 'bg'
   $close.DialogResult=[System.Windows.Forms.DialogResult]::OK
-  $f.AcceptButton=$copy; $f.CancelButton=$close
+  $f.AcceptButton=$promptBtn; $f.CancelButton=$close
   [void]$f.ShowDialog()
 }
 

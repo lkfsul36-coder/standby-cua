@@ -10,14 +10,14 @@ RequestExecutionLevel user
 !include "nsDialogs.nsh"
 
 !define APPNAME "standby-cua"
-!define VERSION "0.3.1"
+!define VERSION "0.3.2"
 !define PUBLISHER "Ethanforyou"
 
 Name "${APPNAME}"
 OutFile "standby-cua-setup.exe"
 InstallDir "$LOCALAPPDATA\standby-cua"
 InstallDirRegKey HKCU "Software\${APPNAME}" "InstallDir"
-VIProductVersion "0.3.1.0"
+VIProductVersion "0.3.2.0"
 VIAddVersionKey "ProductName" "${APPNAME}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"

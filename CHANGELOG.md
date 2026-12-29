@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2
+
+- Add Agent main button is now Copy prompt (pairing code + tunnel URL + connection instructions in one paste); Copy code is secondary. Tauri and Windows GUI.
+
 ## 0.3.1
 
 - Add Agent UX: pairing code pre-generates when the Agents tab opens, instant Generating/Copied toast feedback (no silent copy), and copy-paste onboarding: Copy agent prompt (pair + MCP URL + approval flow, tunnel URL filled in), Copy MCP config for Claude/Cursor, Copy MCP URL. Windows GUI copy buttons now show Copied! and include Copy agent prompt.

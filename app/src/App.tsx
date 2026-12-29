@@ -8,7 +8,7 @@ import { ShieldCheck, Lock, Unlock, Eye, MousePointer2, Plus, Trash2, Pencil, Co
 
 type Agent={id:string;name:string;mode:string;approved:boolean;approvalMode:string;approvedUntil:string|null}
 type State={version:string;agents:Agent[];controller:string|null;tunnel:{mode:string;url:string|null;stable:boolean};reduceAnimations:boolean;pending:{agentId:string;agentName:string;purpose:string;requested:string}|null;queue:string[]}
-const demo:State={version:'0.3.1',agents:[{id:'1',name:'Muse',mode:'guide',approved:false,approvalMode:'none',approvedUntil:null}],controller:null,tunnel:{mode:'none',url:null,stable:false},reduceAnimations:false,pending:null,queue:[]}
+const demo:State={version:'0.3.2',agents:[{id:'1',name:'Muse',mode:'guide',approved:false,approvalMode:'none',approvedUntil:null}],controller:null,tunnel:{mode:'none',url:null,stable:false},reduceAnimations:false,pending:null,queue:[]}
 async function cmd<T>(name:string,args?:Record<string,unknown>):Promise<T>{
   try{ return await invoke<T>(name,args) }catch{ throw new Error('backend-unavailable') }
 }
@@ -34,7 +34,9 @@ export default function App(){
   // Pre-generate as soon as Agents tab opens so copy is instant.
   useEffect(()=>{ if(tab==='agents'&&!code) genCode() },[tab]) // eslint-disable-line
   const baseUrl=s.tunnel.url||'https://YOUR-TUNNEL-URL'
-  const agentPrompt=`Connect to my standby-cua computer-use MCP server.\n\n1. Pair first (code expires in 10 minutes, one-time):\n   POST ${baseUrl}/pair  with JSON {"code":"${code||'PAIRING_CODE'}","agent_name":"<your name>"}\n   Save the returned token. Never share it.\n2. Then add this MCP server (Streamable HTTP):\n   URL: ${baseUrl}/mcp\n   Header: X-CUA-Token: <token from step 1>\n3. Call session_status, then session_request with your purpose. I must approve on my PC (Guide = you point, I click; Control = you operate) before anything runs. You start locked.`
+  const buildPrompt=(c:string)=>`Connect to my standby-cua computer-use MCP server.\n\n1. Pair first (code expires in 10 minutes, one-time):\n   POST ${baseUrl}/pair  with JSON {"code":"${c||'PAIRING_CODE'}","agent_name":"<your name>"}\n   Save the returned token. Never share it.\n2. Then add this MCP server (Streamable HTTP):\n   URL: ${baseUrl}/mcp\n   Header: X-CUA-Token: <token from step 1>\n3. Call session_status, then session_request with your purpose. I must approve on my PC (Guide = you point, I click; Control = you operate) before anything runs. You start locked.\n\nHow to control (read this):\n- Tools: call tools/list after connecting (40 tools: session_status/session_request/session_revoke, screen_capture, click/click_text/type/key/scroll/drag, guide_show/guide_next/guide_close/guide_status, shell/file/process/clipboard/window tools).\n- Guide vs Control: Guide = you point with guide_show (highlight + step card), the user clicks; Control = you operate directly. Ask for the mode you need in session_request; the user chooses and can switch/lock any time.\n- Screenshot first: always screen_capture before acting and after each action to verify; never click blind. Prefer click_text/UI elements over raw coordinates when available.\n- Approval: you start locked; nothing runs until the user approves on the PC (name + purpose shown). Approval expires (default 2h); admin actions need separate one-time approval with a 5s cooldown; dangerous shell commands need extra approval.\n- Orange cursor/frame: while you guide or control, an orange frame and orange AI cursor show the user exactly where you are acting; they disappear when locked.\n- Audit: every action is logged (text only, 30 days) with your agent name.\n- Revoke: the user can lock/revoke you instantly in the GUI/tray or by saying stop; call session_revoke yourself when finished. If a call returns LOCKED, stop and ask the user to approve again.`
+  const agentPrompt=buildPrompt(code)
+  const copyPrompt=async()=>{ let c=code; if(!c){ setGen(true); showToast('Generating code…'); try{ c=await cmd<string>('pair_code'); setCode(c) }catch{ showToast('Open the desktop app to generate a code'); setGen(false); return } setGen(false) } await copyText(buildPrompt(c),'prompt (code + URL + instructions)') }
   const mcpConfig=JSON.stringify({mcpServers:{'standby-cua':{url:baseUrl+'/mcp',headers:{'X-CUA-Token':'<token returned by POST /pair>'}}}},null,2)
   const controlling=s.agents.find(a=>a.id===s.controller)
   const approved=s.agents.filter(a=>a.approved)
@@ -60,7 +62,7 @@ export default function App(){
 
         <div className="grid gap-3 sm:grid-cols-3">
           {[
-            {n:1,t:'Add agent',d:'Get a 6-digit pairing code',icon:Plus,go:()=>setTab('agents')},
+            {n:1,t:'Add agent',d:'Copy a prompt for your agent',icon:Plus,go:()=>setTab('agents')},
             {n:2,t:'Tunnel',d:s.tunnel.url??'Quick or Named tunnel',icon:Globe,go:()=>setTab('tunnel')},
             {n:3,t:'Approve',d:'Guide or Control, you choose',icon:ShieldCheck,go:()=>setTab('agents')},
           ].map(x=><button key={x.n} onClick={x.go} className="text-left"><Card className="h-full transition hover:border-orange-500/50 hover:-translate-y-0.5"><CardContent>
@@ -80,19 +82,19 @@ export default function App(){
         <h2 className="text-2xl font-bold flex items-center gap-2"><Users/> Agents</h2>
         <Card><CardContent>
           <div className="flex flex-wrap items-center justify-between gap-4">
-            <div><div className="font-semibold">Pair a new agent</div><p className="text-xs text-zinc-500 mt-1">6-digit code · 10 minutes · one-time · locked until you approve</p></div>
-            <Button disabled={gen} onClick={genCode}><Plus size={16}/> {gen?'Generating…':code?'New code':'Add agent'}</Button>
+            <div><div className="font-semibold">Pair a new agent</div><p className="text-xs text-zinc-500 mt-1">Copy prompt includes the code, tunnel URL and connection instructions · 10 minutes · one-time</p></div>
+            <div className="flex gap-2"><Button disabled={gen} onClick={copyPrompt}><Copy size={16}/> {gen?'Generating…':'Copy prompt'}</Button><Button disabled={gen} variant="secondary" onClick={genCode}><Plus size={16}/> New code</Button></div>
           </div>
           {gen&&!code&&<div className="mt-5 rounded-2xl bg-zinc-950 border border-zinc-800 py-5 text-center text-sm text-zinc-400 animate-pulse">Generating pairing code…</div>}
           {code&&<div className="mt-5 flex items-center justify-center gap-3 rounded-2xl bg-zinc-950 border border-zinc-800 py-5">
             <span className="text-4xl font-extrabold tracking-[.3em]">{code}</span>
-            <button aria-label="Copy code" className="rounded-full p-2 hover:bg-zinc-800 active:scale-90 transition" onClick={()=>copyText(code,'pairing code')}>{copied==='pairing code'?<Check className="text-emerald-400"/>:<Copy className="text-zinc-400"/>}</button>
+            <Button size="sm" variant="secondary" onClick={()=>copyText(code,'pairing code')}>{copied==='pairing code'?<Check size={14} className="text-emerald-400"/>:<Copy size={14}/>} Copy code</Button>
           </div>}
           <div className="mt-5 rounded-2xl border border-zinc-800 bg-zinc-950/60 p-4">
             <div className="font-semibold text-sm">Your agent doesn't know this app yet — paste this to it</div>
             <p className="text-xs text-zinc-500 mt-1">Works for Claude, Cursor, ChatGPT/Codex, Gemini CLI and other MCP agents. {s.tunnel.url?'Tunnel URL is filled in.':'Start a tunnel first so the URL is filled in automatically.'}</p>
             <div className="mt-3 flex flex-wrap gap-2">
-              <Button size="sm" onClick={()=>copyText(agentPrompt,'agent prompt')}><Copy size={14}/> Copy agent prompt</Button>
+              <Button size="sm" variant="secondary" onClick={copyPrompt}><Copy size={14}/> Copy prompt</Button>
               <Button size="sm" variant="secondary" onClick={()=>copyText(mcpConfig,'MCP config')}><Copy size={14}/> Copy MCP config (Claude/Cursor)</Button>
               <Button size="sm" variant="ghost" onClick={()=>copyText(baseUrl+'/mcp','MCP URL')}><Link2 size={14}/> Copy MCP URL</Button>
             </div>
