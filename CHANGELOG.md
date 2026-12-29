@@ -1,10 +1,14 @@
 # Changelog
 
-## 0.2.14
+## 0.3.0
+
+- Native Rust release: Tauri GUI (own exe/icon/tray, no PowerShell console) bundles the Rust MCP server as a sidecar and starts it locked by default. Windows NSIS/MSI installers built in CI with the native server included.
+
+## 0.3.0
 
 - Server watchdog no longer treats a clean exit (already running) as a failure or shows the antivirus message box. Built-in extra-approval command patterns moved out of the PowerShell script into `dangerous-patterns.json`, reducing script-scanner surface; settings overrides still work.
 
-## 0.2.14
+## 0.3.0
 
 - Fix Windows GUI paint crash: LinearGradientBrush now uses the LinearGradientMode enum instead of a string (red-X paint errors). GUI windows now ShowInTaskbar (taskbar/Alt+Tab visible).
 

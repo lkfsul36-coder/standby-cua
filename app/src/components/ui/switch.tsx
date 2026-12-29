@@ -1,0 +1,2 @@
+import * as SwitchPrimitive from '@radix-ui/react-switch';import {cn} from '@/lib/utils'
+export const Switch=({className,...p}:React.ComponentProps<typeof SwitchPrimitive.Root>)=><SwitchPrimitive.Root className={cn('h-7 w-12 rounded-full bg-zinc-700 data-[state=checked]:bg-orange-500 transition-colors relative shrink-0',className)} {...p}><SwitchPrimitive.Thumb className='block h-6 w-6 translate-x-0.5 rounded-full bg-white transition-transform data-[state=checked]:translate-x-[22px]'/></SwitchPrimitive.Root>

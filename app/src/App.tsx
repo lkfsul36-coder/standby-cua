@@ -1,0 +1,172 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { invoke } from '@tauri-apps/api/core'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent } from '@/components/ui/card'
+import { Badge } from '@/components/ui/badge'
+import { Switch } from '@/components/ui/switch'
+import { ShieldCheck, Lock, Unlock, Eye, MousePointer2, Plus, Trash2, Pencil, Copy, Check, Globe, Zap, Link2, Settings2, Users, Sparkles, X, Timer, ChevronRight } from 'lucide-react'
+
+type Agent={id:string;name:string;mode:string;approved:boolean;approvalMode:string;approvedUntil:string|null}
+type State={version:string;agents:Agent[];controller:string|null;tunnel:{mode:string;url:string|null;stable:boolean};reduceAnimations:boolean;pending:{agentId:string;agentName:string;purpose:string;requested:string}|null;queue:string[]}
+const demo:State={version:'0.3.0',agents:[{id:'1',name:'Muse',mode:'guide',approved:false,approvalMode:'none',approvedUntil:null}],controller:null,tunnel:{mode:'none',url:null,stable:false},reduceAnimations:false,pending:null,queue:[]}
+async function cmd<T>(name:string,args?:Record<string,unknown>):Promise<T>{
+  try{ return await invoke<T>(name,args) }catch{ throw new Error('backend-unavailable') }
+}
+export default function App(){
+  const [s,setS]=useState<State>(demo); const [live,setLive]=useState(false)
+  const [tab,setTab]=useState<'home'|'agents'|'tunnel'|'settings'>('home')
+  const [code,setCode]=useState(''); const [copied,setCopied]=useState('')
+  const [token,setToken]=useState(''); const [msg,setMsg]=useState('')
+  const refresh=useCallback(async()=>{ try{ setS(await cmd<State>('get_state')); setLive(true) }catch{ setLive(false) } },[])
+  useEffect(()=>{ refresh(); const t=setInterval(refresh,2000); return ()=>clearInterval(t) },[refresh])
+  const act=async(fn:()=>Promise<unknown>,ok='Done')=>{ try{ await fn(); setMsg(ok); refresh() }catch{ setMsg('Open the desktop app to use this action (browser preview is read-only).') } }
+  const controlling=s.agents.find(a=>a.id===s.controller)
+  const approved=s.agents.filter(a=>a.approved)
+  return <div className={`min-h-screen ${s.reduceAnimations?'no-anim':''}`}>
+    <header className="mx-auto flex max-w-3xl items-center justify-between px-6 pt-7">
+      <div className="flex items-center gap-3">
+        <div className="grid h-11 w-11 place-items-center rounded-2xl bg-zinc-900 border border-zinc-800 text-xl">⏻</div>
+        <div><div className="font-bold tracking-tight">standby-cua</div><div className="text-xs text-zinc-500">AI points, you approve · v{s.version}</div></div>
+      </div>
+      <Badge tone={controlling?'orange':approved.length?'green':'zinc'}>{controlling?'Controlling':approved.length?'Approved':'Locked'}</Badge>
+    </header>
+
+    <main className="mx-auto max-w-3xl px-6 pb-28 pt-8 space-y-5">
+      {tab==='home'&&<>
+        <section className="text-center py-6 slideup">
+          <div className={`mx-auto grid h-28 w-28 place-items-center rounded-full border ${controlling?'border-orange-500/60 bg-orange-500/10 pulse-ring':'border-zinc-800 bg-zinc-900'}`}>
+            {controlling?<MousePointer2 className="h-11 w-11 text-orange-400"/>:<Lock className="h-11 w-11 text-zinc-300"/>}
+          </div>
+          <h1 className="mt-6 text-4xl font-extrabold tracking-tight">{controlling?`${controlling.name} is controlling`:'Locked & standing by'}</h1>
+          <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-zinc-400">Agents can connect any time, but nothing runs until you approve on this screen. Guide mode: AI points, you click.</p>
+          {approved.length>0&&<Button className="mt-5" variant="secondary" onClick={()=>act(()=>cmd('lock_all'),'Locked')}><Lock size={16}/> Lock all now</Button>}
+        </section>
+
+        <div className="grid gap-3 sm:grid-cols-3">
+          {[
+            {n:1,t:'Add agent',d:'Get a 6-digit pairing code',icon:Plus,go:()=>setTab('agents')},
+            {n:2,t:'Tunnel',d:s.tunnel.url??'Quick or Named tunnel',icon:Globe,go:()=>setTab('tunnel')},
+            {n:3,t:'Approve',d:'Guide or Control, you choose',icon:ShieldCheck,go:()=>setTab('agents')},
+          ].map(x=><button key={x.n} onClick={x.go} className="text-left"><Card className="h-full transition hover:border-orange-500/50 hover:-translate-y-0.5"><CardContent>
+            <div className="flex items-center justify-between"><span className="grid h-9 w-9 place-items-center rounded-full bg-orange-500/15 text-orange-400 font-bold">{x.n}</span><ChevronRight className="text-zinc-600" size={18}/></div>
+            <div className="mt-4 font-bold flex items-center gap-2"><x.icon size={16}/>{x.t}</div>
+            <p className="mt-1 text-xs leading-5 text-zinc-500 break-all">{x.d}</p>
+          </CardContent></Card></button>)}
+        </div>
+
+        <Card><CardContent className="flex items-center justify-between gap-4">
+          <div><div className="font-semibold">Tunnel</div><div className="text-xs text-zinc-500 mt-1">{s.tunnel.mode==='none'?'Not set up yet — Quick Tunnel needs no account.':`${s.tunnel.mode} · ${s.tunnel.url??''}`}</div></div>
+          <Button variant="secondary" size="sm" onClick={()=>setTab('tunnel')}>Set up</Button>
+        </CardContent></Card>
+      </>}
+
+      {tab==='agents'&&<>
+        <h2 className="text-2xl font-bold flex items-center gap-2"><Users/> Agents</h2>
+        <Card><CardContent>
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div><div className="font-semibold">Pair a new agent</div><p className="text-xs text-zinc-500 mt-1">6-digit code · 10 minutes · one-time · locked until you approve</p></div>
+            <Button onClick={()=>act(async()=>setCode(await cmd<string>('pair_code')),'Pairing code ready')}><Plus size={16}/> Add agent</Button>
+          </div>
+          {code&&<div className="mt-5 flex items-center justify-center gap-3 rounded-2xl bg-zinc-950 border border-zinc-800 py-5">
+            <span className="text-4xl font-extrabold tracking-[.3em]">{code}</span>
+            <button aria-label="Copy code" onClick={()=>{navigator.clipboard?.writeText(code);setCopied(code)}}>{copied===code?<Check className="text-emerald-400"/>:<Copy className="text-zinc-500"/>}</button>
+          </div>}
+        </CardContent></Card>
+        {s.agents.length===0&&<p className="text-center text-sm text-zinc-500 py-8">No agents paired yet.</p>}
+        {s.agents.map(a=><Card key={a.id}><CardContent className="flex flex-wrap items-center gap-4">
+          <div className={`grid h-12 w-12 place-items-center rounded-full border-2 font-bold ${a.approved?(a.mode==='guide'?'border-sky-400 text-sky-300':'border-orange-500 text-orange-300'):'border-zinc-700 text-zinc-500'}`}>{a.name.slice(0,1).toUpperCase()}</div>
+          <div className="min-w-36 flex-1"><div className="font-bold">{a.name}</div><div className="mt-1 flex gap-2"><Badge tone={a.mode==='guide'?'blue':'orange'}>{a.mode}</Badge><Badge tone={a.approved?'green':'zinc'}>{a.approved?'approved':'locked'}</Badge></div></div>
+          <div className="flex gap-2">
+            <Button size="sm" variant="secondary" onClick={()=>act(()=>cmd('set_mode',{id:a.id,mode:a.mode==='guide'?'control':'guide'}))}>{a.mode==='guide'?<><MousePointer2 size={14}/> Control</>:<><Eye size={14}/> Guide</>}</Button>
+            <Button size="sm" variant="ghost" aria-label="Rename" onClick={()=>{const n=prompt('Agent name',a.name); if(n) act(()=>cmd('rename_agent',{id:a.id,name:n}))}}><Pencil size={15}/></Button>
+            {a.approved&&<Button size="sm" variant="secondary" onClick={()=>act(()=>cmd('revoke_agent',{id:a.id}),'Locked')}><Lock size={14}/> Lock</Button>}
+            <Button size="sm" variant="ghost" aria-label="Remove" onClick={()=>{if(confirm(`Remove ${a.name}?`)) act(()=>cmd('remove_agent',{id:a.id}),'Removed')}}><Trash2 size={15} className="text-red-400"/></Button>
+          </div>
+        </CardContent></Card>)}
+      </>}
+
+      {tab==='tunnel'&&<>
+        <h2 className="text-2xl font-bold flex items-center gap-2"><Globe/> Tunnel</h2>
+        <p className="text-sm text-zinc-400">No public IP needed. Your agent reaches this PC through an outbound tunnel.</p>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Card className="border-orange-500/40"><CardContent>
+            <Zap className="text-orange-400"/><h3 className="mt-3 font-bold">Quick Tunnel</h3>
+            <p className="mt-1 text-xs leading-5 text-zinc-500">Try it now. No Cloudflare account, instant temporary URL. URL changes on restart.</p>
+            <Button className="mt-4 w-full" onClick={()=>act(()=>cmd('start_quick_tunnel'),'Quick Tunnel starting…')}>Start Quick Tunnel</Button>
+          </CardContent></Card>
+          <Card><CardContent>
+            <Link2 className="text-sky-400"/><h3 className="mt-3 font-bold">Named Tunnel + Access</h3>
+            <p className="mt-1 text-xs leading-5 text-zinc-500">Stable URL for everyday use. Needs your domain on Cloudflare (free cc.cd / dpdns.org work).</p>
+            <input type="password" value={token} onChange={e=>setToken(e.target.value)} placeholder="Paste tunnel token (stored only here)" className="mt-4 w-full rounded-full border border-zinc-700 bg-zinc-950 px-4 py-2.5 text-sm outline-none focus:border-orange-500"/>
+            <Button variant="secondary" className="mt-3 w-full" onClick={()=>act(()=>cmd('save_named_tunnel',{token}),'Named tunnel saved')}>Save + start</Button>
+          </CardContent></Card>
+        </div>
+        {s.tunnel.url&&<Card><CardContent className="flex items-center justify-between gap-3"><div className="min-w-0"><div className="text-xs text-zinc-500">Current URL {s.tunnel.stable?'· stable':'· may change on restart'}</div><div className="truncate font-mono text-sm">{s.tunnel.url}</div></div>
+          <Button size="sm" variant="secondary" onClick={()=>navigator.clipboard?.writeText(s.tunnel.url!)}><Copy size={14}/> Copy</Button></CardContent></Card>}
+        <ol className="space-y-2 text-sm text-zinc-400">
+          {['Cloudflare → Zero Trust → Networks → Tunnels → Create tunnel','Copy only the tunnel token, paste it above','Public Hostname: cua.your-domain.com → http://127.0.0.1:18766','Access app + service token for your agent'].map((t,i)=><li key={i} className="flex gap-3"><span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-zinc-800 text-xs font-bold">{i+1}</span>{t}</li>)}
+        </ol>
+      </>}
+
+      {tab==='settings'&&<>
+        <h2 className="text-2xl font-bold flex items-center gap-2"><Settings2/> Settings</h2>
+        <Card><CardContent className="space-y-5">
+          <div className="flex items-center justify-between gap-4"><div><div className="font-semibold">Reduce animations</div><p className="text-xs text-zinc-500 mt-1">Calmer popups and transitions.</p></div>
+            <Switch checked={s.reduceAnimations} onCheckedChange={v=>{setS({...s,reduceAnimations:v});act(()=>cmd('set_reduce_animations',{on:v}))}}/></div>
+          <div className="flex items-center justify-between gap-4"><div><div className="font-semibold">Audit log</div><p className="text-xs text-zinc-500 mt-1">Text actions only, kept 30 days.</p></div>
+            <Button size="sm" variant="secondary" onClick={()=>act(()=>cmd('open_audit_log'))}>Open</Button></div>
+          <div className="flex items-center justify-between gap-4"><div><div className="font-semibold">Lock everything</div><p className="text-xs text-zinc-500 mt-1">Revoke all approvals immediately.</p></div>
+            <Button size="sm" variant="secondary" onClick={()=>act(()=>cmd('lock_all'),'Locked')}><Lock size={14}/> Lock all</Button></div>
+        </CardContent></Card>
+        <p className="text-xs text-zinc-600">Free code signing provided by SignPath.io, certificate by SignPath Foundation (application in progress). Beta.</p>
+      </>}
+      {msg&&<p className="text-center text-xs text-zinc-500">{msg}{live?'':' · preview data'}</p>}
+    </main>
+
+    <nav className="fixed bottom-5 left-1/2 flex -translate-x-1/2 gap-1 rounded-full border border-zinc-800 bg-zinc-900/90 p-1.5 shadow-2xl backdrop-blur">
+      {([['home',Sparkles,'Home'],['agents',Users,'Agents'],['tunnel',Globe,'Tunnel'],['settings',Settings2,'Settings']] as const).map(([k,Icon,label])=>
+        <button key={k} onClick={()=>setTab(k)} className={`flex items-center gap-2 rounded-full px-4 py-2.5 text-sm font-semibold transition ${tab===k?'bg-orange-500 text-white':'text-zinc-400 hover:text-white'}`}><Icon size={16}/><span className="hidden sm:inline">{label}</span></button>)}
+    </nav>
+
+    {s.pending&&<ApprovalInvite pending={s.pending} reduce={s.reduceAnimations} done={()=>{setMsg('');refresh()}}/>}
+  </div>
+}
+
+function ApprovalInvite({pending,reduce,done}:{pending:NonNullable<State['pending']>;reduce:boolean;done:()=>void}){
+  const [mode,setMode]=useState<'guide'|'control'>('guide')
+  const [mins,setMins]=useState(120); const [left,setLeft]=useState(90)
+  const sent=useRef(false)
+  const decide=useCallback(async(accept:boolean)=>{
+    if(sent.current) return; sent.current=true
+    try{ await cmd('decide_approval',{id:pending.agentId,accept,mode,minutes:mins}) }catch{}
+    done()
+  },[pending.agentId,mode,mins,done])
+  useEffect(()=>{ const t=setInterval(()=>setLeft(v=>{ if(v<=1){clearInterval(t);decide(false);return 0} return v-1 }),1000); return ()=>clearInterval(t) },[decide])
+  return <div className="fixed bottom-24 right-5 z-50 w-[min(92vw,380px)]">
+    <div className={`rounded-[28px] border border-orange-500/40 bg-zinc-900/95 p-5 shadow-2xl backdrop-blur ${reduce?'':'slideup'}`}>
+      <div className="flex items-start gap-3">
+        <div className={`grid h-12 w-12 shrink-0 place-items-center rounded-full border-2 font-bold ${mode==='guide'?'border-sky-400 text-sky-300':'border-orange-500 text-orange-300'}`}>{pending.agentName.slice(0,1).toUpperCase()}</div>
+        <div className="min-w-0 flex-1">
+          <div className="font-bold">{pending.agentName} wants in</div>
+          <p className="mt-0.5 text-sm text-zinc-400">{pending.purpose||'Control this desktop'}</p>
+        </div>
+        <div className="relative grid h-10 w-10 place-items-center text-[11px] font-bold text-zinc-400">
+          <svg className="absolute inset-0 -rotate-90" viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" fill="none" stroke="#27272a" strokeWidth="3"/><circle cx="20" cy="20" r="17" fill="none" stroke="#f97316" strokeWidth="3" strokeDasharray={107} strokeDashoffset={107*(1-left/90)} strokeLinecap="round"/></svg>{left}
+        </div>
+      </div>
+      <div className="mt-4 grid grid-cols-2 gap-1 rounded-full bg-zinc-950 p-1">
+        {([['guide',Eye,'Guide · AI points'],['control',MousePointer2,'Control']] as const).map(([m,Icon,l])=>
+          <button key={m} onClick={()=>setMode(m)} className={`flex items-center justify-center gap-1.5 rounded-full py-2 text-xs font-bold transition ${mode===m?'bg-zinc-800 text-white':'text-zinc-500'}`}><Icon size={14}/>{l}</button>)}
+      </div>
+      <div className="mt-2 flex gap-1.5">
+        {[[30,'30m'],[120,'2h'],[480,'8h'],[0,'Forever']].map(([v,l])=>
+          <button key={l} onClick={()=>setMins(v as number)} className={`flex-1 rounded-full py-2 text-xs font-bold transition ${mins===v?'bg-orange-500/20 text-orange-300 border border-orange-500/50':'bg-zinc-950 text-zinc-500 border border-transparent'}`}>{l}</button>)}
+      </div>
+      <div className="mt-4 flex gap-2">
+        <Button variant="secondary" className="flex-1" autoFocus onClick={()=>decide(false)}><X size={16}/> Decline</Button>
+        <Button className="flex-1" onClick={()=>decide(true)}><Unlock size={16}/> Accept</Button>
+      </div>
+      <p className="mt-3 flex items-center justify-center gap-1 text-[11px] text-zinc-600"><Timer size={12}/> No answer in {left}s = Decline</p>
+    </div>
+  </div>
+}

@@ -1,0 +1,260 @@
+//! standby-cua Tauri GUI backend.
+//! Reads/writes the SAME state files as the Rust server (rust/src/main.rs)
+//! and legacy Python/PowerShell: agents.json, pairing.json, queue.json,
+//! tunnel.json, config.json, approval-request.json, cua-audit.log.
+//! Locked by default; approval is explicit, default No, 90s auto-decline
+//! is enforced in the invite UI and re-checked here by request age.
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::fs;
+use std::io::Write;
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+
+// No console window may flash on Windows: GUI subsystem for us
+// (main.rs windows_subsystem) + CREATE_NO_WINDOW for child console
+// tools like cloudflared.
+fn hide_console(cmd: &mut std::process::Command) {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    #[cfg(not(target_os = "windows"))]
+    { let _ = cmd; }
+}
+fn home() -> PathBuf {
+    if let Ok(h) = std::env::var("CUA_HOME") { return PathBuf::from(h); }
+    let h = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+    #[cfg(target_os = "macos")]
+    { return PathBuf::from(h).join("Library/Application Support/standby-cua"); }
+    #[cfg(target_os = "windows")]
+    { let la = std::env::var("LOCALAPPDATA").unwrap_or(h); return PathBuf::from(la).join("standby-cua"); }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    { let x = std::env::var("XDG_DATA_HOME").unwrap_or_else(|_| format!("{h}/.local/share")); PathBuf::from(x).join("standby-cua") }
+}
+fn now_s() -> i64 { SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0) }
+fn iso(epoch: i64) -> String {
+    let (days, secs) = (epoch.div_euclid(86400), epoch.rem_euclid(86400));
+    let z = days + 719468; let era = z.div_euclid(146097); let doe = z.rem_euclid(146097);
+    let yoe = (doe - doe/1460 + doe/36524 - doe/146096) / 365;
+    let y = yoe + era*400; let doy = doe - (365*yoe + yoe/4 - yoe/100);
+    let mp = (5*doy + 2)/153; let d = doy - (153*mp+2)/5 + 1;
+    let m = if mp < 10 { mp+3 } else { mp-9 }; let y = if m <= 2 { y+1 } else { y };
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}+00:00", secs/3600, secs%3600/60, secs%60)
+}
+fn parse_iso(s: &str) -> Option<i64> {
+    let b: Vec<i64> = s.split(|c: char| !c.is_ascii_digit()).filter(|x| !x.is_empty()).filter_map(|x| x.parse().ok()).collect();
+    if b.len() < 6 { return None; }
+    let (mut y, m, d) = (b[0], b[1], b[2]); if m <= 2 { y -= 1; }
+    let era = y.div_euclid(400); let yoe = y.rem_euclid(400);
+    let mp = if m > 2 { m-3 } else { m+9 };
+    let doy = (153*mp+2)/5 + d - 1; let doe = yoe*365 + yoe/4 - yoe/100 + doy;
+    Some((era*146097 + doe - 719468)*86400 + b[3]*3600 + b[4]*60 + b[5])
+}
+fn sha(t: &str) -> String { Sha256::digest(t.as_bytes()).iter().map(|b| format!("{b:02x}")).collect() }
+fn read_json(name: &str, def: Value) -> Value {
+    fs::read_to_string(home().join(name)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(def)
+}
+fn write_json(name: &str, v: &Value) {
+    let _ = fs::create_dir_all(home());
+    let p = home().join(name); let tmp = p.with_extension("tmp");
+    if fs::write(&tmp, serde_json::to_string_pretty(v).unwrap_or_default()).is_ok() { let _ = fs::rename(&tmp, &p); }
+}
+fn agents() -> Vec<Value> { read_json("agents.json", json!([])).as_array().cloned().unwrap_or_default() }
+fn approved(a: &Value) -> bool {
+    a["approvalMode"] == "forever" || a["approvedUntil"].as_str().and_then(parse_iso).map(|t| t > now_s()).unwrap_or(false)
+}
+fn audit(tool: &str, note: &str) {
+    let _ = fs::create_dir_all(home());
+    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(home().join("cua-audit.log")) {
+        let _ = writeln!(f, "{} {tool} gui {note}", iso(now_s()));
+    }
+}
+fn revoke(id: &str) {
+    let mut list = agents();
+    for a in &mut list { if a["id"] == id { a["approvalMode"] = json!("none"); a["approvedUntil"] = Value::Null; } }
+    write_json("agents.json", &json!(list));
+    let q: Vec<Value> = read_json("queue.json", json!([])).as_array().cloned().unwrap_or_default()
+        .into_iter().filter(|e| e["agentId"] != id).collect();
+    write_json("queue.json", &json!(q));
+    write_json("control.json", &json!({"active": false}));
+}
+
+#[tauri::command]
+fn get_state() -> Value {
+    let list = agents();
+    let queue: Vec<Value> = read_json("queue.json", json!([])).as_array().cloned().unwrap_or_default();
+    let controller = queue.iter().find_map(|e| {
+        let id = e["agentId"].as_str().unwrap_or("");
+        list.iter().any(|a| a["id"] == id && approved(a) && a["mode"] != "guide").then(|| id.to_string())
+    });
+    let t = read_json("tunnel.json", Value::Null);
+    let pending_raw = read_json("approval-request.json", Value::Null);
+    // Stale requests (>90s) are dead: default No.
+    let pending = if pending_raw.is_null() { Value::Null } else {
+        let age = now_s() - pending_raw["requested"].as_str().and_then(parse_iso).unwrap_or(0);
+        if age > 90 { write_json("approval-request.json", &json!({})); Value::Null } else { pending_raw }
+    };
+    json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "agents": list.iter().map(|a| json!({
+            "id": a["id"], "name": a["name"],
+            "mode": if a["mode"] == "guide" { "guide" } else { "control" },
+            "approved": approved(a), "approvalMode": a["approvalMode"],
+            "approvedUntil": a["approvedUntil"],
+        })).collect::<Vec<_>>(),
+        "controller": controller,
+        "queue": queue.iter().filter_map(|e| e["agentId"].as_str().map(String::from)).collect::<Vec<_>>(),
+        "tunnel": if t.is_null() { json!({"mode":"none","url":null,"stable":false}) }
+                  else { json!({"mode":t["mode"],"url":t["url"],"stable":t["mode"]=="named"}) },
+        "reduceAnimations": read_json("config.json", json!({}))["reduceAnimations"] == true,
+        "pending": if pending.is_null() || pending["agentId"].is_null() { Value::Null } else { pending },
+    })
+}
+
+#[tauri::command]
+fn pair_code() -> String {
+    // Same scheme as server: salted hash, 10 min, one-time, 5 wrong attempts.
+    let seed = format!("{}-{}", now_s(), std::process::id());
+    let h = sha(&seed);
+    let code = format!("{:06}", u32::from_str_radix(&h[..6], 16).unwrap_or(0) % 1_000_000);
+    let salt = &h[6..22];
+    write_json("pairing.json", &json!({"salt": salt, "codeHash": sha(&format!("{salt}:{code}")),
+        "expires": iso(now_s() + 600), "attempts": 0}));
+    audit("pair-code", "generated in GUI");
+    code
+}
+
+#[tauri::command]
+fn decide_approval(id: String, accept: bool, mode: String, minutes: i64) {
+    write_json("approval-request.json", &json!({}));
+    if !accept { audit("approval", &format!("declined {id}")); return; }
+    let mut list = agents();
+    for a in &mut list { if a["id"] == id {
+        a["mode"] = json!(if mode == "guide" { "guide" } else { "control" });
+        if minutes <= 0 { a["approvalMode"] = json!("forever"); a["approvedUntil"] = Value::Null; }
+        else { a["approvalMode"] = json!("duration"); a["approvedUntil"] = json!(iso(now_s() + minutes * 60)); }
+    }}
+    write_json("agents.json", &json!(list));
+    if mode != "guide" {
+        let mut q: Vec<Value> = read_json("queue.json", json!([])).as_array().cloned().unwrap_or_default()
+            .into_iter().filter(|e| e["agentId"] != id).collect();
+        q.push(json!({"agentId": id, "since": iso(now_s())}));
+        write_json("queue.json", &json!(q));
+    }
+    audit("approval", &format!("accepted {id} mode={mode} minutes={minutes}"));
+}
+
+#[tauri::command]
+fn lock_all() { for a in agents() { revoke(a["id"].as_str().unwrap_or("")); } audit("lock-all", ""); }
+#[tauri::command]
+fn revoke_agent(id: String) { revoke(&id); audit("revoke", &id); }
+#[tauri::command]
+fn remove_agent(id: String) {
+    revoke(&id);
+    let list: Vec<Value> = agents().into_iter().filter(|a| a["id"] != id).collect();
+    write_json("agents.json", &json!(list)); audit("remove", &id);
+}
+#[tauri::command]
+fn rename_agent(id: String, name: String) {
+    let mut list = agents();
+    let base: String = name.trim().chars().take(60).collect();
+    if base.is_empty() { return; }
+    let taken: Vec<String> = list.iter().filter(|a| a["id"] != id)
+        .filter_map(|a| a["name"].as_str().map(String::from)).collect();
+    let mut final_name = base.clone(); let mut n = 2;
+    while taken.contains(&final_name) { final_name = format!("{base} {n}"); n += 1; }
+    for a in &mut list { if a["id"] == id { a["name"] = json!(final_name); } }
+    write_json("agents.json", &json!(list));
+}
+#[tauri::command]
+fn set_mode(id: String, mode: String) {
+    let mut list = agents();
+    for a in &mut list { if a["id"] == id { a["mode"] = json!(if mode == "guide" { "guide" } else { "control" }); } }
+    write_json("agents.json", &json!(list));
+}
+#[tauri::command]
+fn set_reduce_animations(on: bool) {
+    let mut cfg = read_json("config.json", json!({})); cfg["reduceAnimations"] = json!(on);
+    write_json("config.json", &cfg);
+}
+#[tauri::command]
+fn start_quick_tunnel() -> Result<(), String> {
+    // cloudflared writes the trycloudflare URL to stderr; setup-tunnel
+    // (legacy) / server records it in tunnel.json. Here we launch it and
+    // record mode=quick; URL appears via tunnel.json when recorded.
+    let mut cmd = std::process::Command::new("cloudflared");
+    cmd.args(["tunnel", "--url", "http://127.0.0.1:18766"]);
+    hide_console(&mut cmd);
+    cmd.spawn().map_err(|e| format!("cloudflared not found: {e}. Install cloudflared first."))?;
+    write_json("tunnel.json", &json!({"mode":"quick","url":null,"started":iso(now_s())}));
+    audit("tunnel", "quick started from GUI");
+    Ok(())
+}
+#[tauri::command]
+fn save_named_tunnel(token: String) -> Result<(), String> {
+    let token = token.trim().to_string();
+    if token.is_empty() { return Err("paste the tunnel token first".into()); }
+    let _ = fs::create_dir_all(home());
+    fs::write(home().join("token.txt"), &token).map_err(|e| e.to_string())?;
+    let mut cmd = std::process::Command::new("cloudflared");
+    cmd.args(["tunnel", "run", "--token", &token]);
+    hide_console(&mut cmd);
+    cmd.spawn().map_err(|e| format!("cloudflared not found: {e}"))?;
+    write_json("tunnel.json", &json!({"mode":"named","url":null,"started":iso(now_s())}));
+    audit("tunnel", "named started from GUI");
+    Ok(())
+}
+#[tauri::command]
+fn open_audit_log() {
+    let p = home().join("cua-audit.log");
+    #[cfg(target_os = "windows")] { let _ = std::process::Command::new("notepad").arg(&p).spawn(); }
+    #[cfg(target_os = "macos")] { let _ = std::process::Command::new("open").arg(&p).spawn(); }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    { let _ = std::process::Command::new("xdg-open").arg(&p).spawn(); }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .setup(|app| {
+            // Start bundled native Rust server sidecar (locked by default).
+            if let Ok(exe) = std::env::current_exe() {
+                if let Some(dir) = exe.parent() {
+                    let name = if cfg!(target_os = "windows") { "standby-cua-server.exe" } else { "standby-cua-server" };
+                    let server = dir.join(name);
+                    if server.exists() {
+                        let mut cmd = std::process::Command::new(server);
+                        cmd.arg("serve").env("CUA_HOME", home());
+                        hide_console(&mut cmd);
+                        let _ = cmd.spawn();
+                    }
+                }
+            }
+            // Own tray icon (app logo), like WARP: click shows the window.
+            use tauri::tray::TrayIconBuilder;
+            use tauri::Manager;
+            let icon = app.default_window_icon().cloned();
+            let mut tray = TrayIconBuilder::with_id("standby-cua")
+                .tooltip("standby-cua - locked by default")
+                .on_tray_icon_event(|tray, event| {
+                    if let tauri::tray::TrayIconEvent::Click { .. } = event {
+                        if let Some(w) = tray.app_handle().get_webview_window("main") {
+                            let _ = w.show(); let _ = w.set_focus();
+                        }
+                    }
+                });
+            if let Some(icon) = icon { tray = tray.icon(icon); }
+            tray.build(app)?;
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_state, pair_code, decide_approval, lock_all, revoke_agent,
+            remove_agent, rename_agent, set_mode, set_reduce_animations,
+            start_quick_tunnel, save_named_tunnel, open_audit_log
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running standby-cua GUI");
+}
