@@ -11,6 +11,19 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+
+// No console window may flash on Windows: GUI subsystem for us
+// (main.rs windows_subsystem) + CREATE_NO_WINDOW for child console
+// tools like cloudflared.
+fn hide_console(cmd: &mut std::process::Command) {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    #[cfg(not(target_os = "windows"))]
+    { let _ = cmd; }
+}
 fn home() -> PathBuf {
     if let Ok(h) = std::env::var("CUA_HOME") { return PathBuf::from(h); }
     let h = std::env::var("HOME").unwrap_or_else(|_| ".".into());
@@ -174,6 +187,7 @@ fn start_quick_tunnel() -> Result<(), String> {
     // record mode=quick; URL appears via tunnel.json when recorded.
     let mut cmd = std::process::Command::new("cloudflared");
     cmd.args(["tunnel", "--url", "http://127.0.0.1:18766"]);
+    hide_console(&mut cmd);
     cmd.spawn().map_err(|e| format!("cloudflared not found: {e}. Install cloudflared first."))?;
     write_json("tunnel.json", &json!({"mode":"quick","url":null,"started":iso(now_s())}));
     audit("tunnel", "quick started from GUI");
@@ -187,6 +201,7 @@ fn save_named_tunnel(token: String) -> Result<(), String> {
     fs::write(home().join("token.txt"), &token).map_err(|e| e.to_string())?;
     let mut cmd = std::process::Command::new("cloudflared");
     cmd.args(["tunnel", "run", "--token", &token]);
+    hide_console(&mut cmd);
     cmd.spawn().map_err(|e| format!("cloudflared not found: {e}"))?;
     write_json("tunnel.json", &json!({"mode":"named","url":null,"started":iso(now_s())}));
     audit("tunnel", "named started from GUI");

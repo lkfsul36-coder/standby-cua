@@ -34,3 +34,10 @@ npm run build          # frontend only (tsc + vite) — verified in CI-less VM
 npm run tauri dev      # needs Rust + platform webview deps
 npm run tauri build    # installer bundles (needs Rust; macOS needs a real .icns)
 ```
+
+## No console windows (Windows)
+Release builds use `windows_subsystem = "windows"` (`src/main.rs`), and
+child console tools (cloudflared) are spawned with `CREATE_NO_WINDOW`
+(`hide_console` in `src-tauri/src/lib.rs`), so no cmd/console window
+ever pops up. Errors surface in the UI / audit log only. Keep this
+when adding new child processes.
