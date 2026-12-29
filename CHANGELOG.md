@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.6
+
+- Portable builds: `standby-cua-portable-windows.zip` (unzip, run
+  `start-portable.bat`, config stays in folder, no install/autostart)
+  and `standby-cua-portable-linux.tar.gz` / `-macos.tar.gz`
+  (`./run-portable.sh`, state in `./data`). Build with
+  `python3 build-portable.py`.
+
 ## 0.2.5
 - Fix Windows tools/list: splice raw tool-definitions JSON instead of
   ConvertTo-Json (depth truncation broke CI protocol test on v0.2.4);

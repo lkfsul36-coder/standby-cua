@@ -6,7 +6,7 @@
 
 **Standby computer-use MCP for Windows, Linux and macOS** — an AI agent can connect any time, but sees and controls nothing until you approve on your screen (Windows notification + tray icon with sound; click to review, default **No**) or in chat. The approval popup shows the agent name and purpose, and you choose the duration: 30 minutes, 2 hours, 8 hours, or forever. Full non-admin access after approval; administrator rights are per-target, one-time, and still go through UAC.
 
-Current version: **v0.2.5** (beta). This is an AI-assisted project; Windows and macOS on-device testing is still pending (Linux protocol-tested in CI), so treat the first approved session as a test. **No admin needed to install on any platform** (see Install). The Windows GUI follows your display language (English / Chinese) and uses a black-and-white theme.
+Current version: **v0.2.6** (beta). This is an AI-assisted project; Windows and macOS on-device testing is still pending (Linux protocol-tested in CI), so treat the first approved session as a test. **No admin needed to install on any platform** (see Install). The Windows GUI follows your display language (English / Chinese) and uses a black-and-white theme.
 
 [![CI](https://github.com/lkfsul36-coder/standby-cua/actions/workflows/ci.yml/badge.svg)](https://github.com/lkfsul36-coder/standby-cua/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -211,7 +211,7 @@ Windows: EXE/MSI from Releases below. winget/Homebrew manifests are
 drafts in [`packaging/`](packaging/README.md) — not submitted/published
 yet, so `winget install` / `brew install` do not work yet.
 
-Current version: **v0.2.5** (beta; AI-assisted; Windows/macOS on-device
+Current version: **v0.2.6** (beta; AI-assisted; Windows/macOS on-device
 test pending, Linux protocol-tested). **No admin needed to install on
 any platform** — every installer is per-user.
 
@@ -232,6 +232,15 @@ systemd **user** service. Then `standby-cua pair-code`.
 `~/Library/Application Support/standby-cua`, autostart via a per-user
 LaunchAgent. Then `standby-cua pair-code`. Grant Screen Recording +
 Accessibility to python3 for screenshot/input.
+
+**Portable (no install):** download from Releases —
+`standby-cua-portable-windows.zip` (unzip anywhere, run
+`start-portable.bat`; GUI + server run from the folder, all config/state
+stays in the folder, no autostart), or
+`standby-cua-portable-linux.tar.gz` / `standby-cua-portable-macos.tar.gz`
+(extract, `./run-portable.sh`; state in `./data`, needs Python 3).
+Delete the folder to remove everything. Build them yourself with
+`python3 build-portable.py`.
 
 The installers are **unsigned**, so Windows SmartScreen may warn on first
 run (More info → Run anyway). Before running, compare the file's SHA256
@@ -298,7 +307,7 @@ Writes/deletes under `Windows\` and `Program Files\` are blocked in the file too
 
 ## 中文說明
 
-**standby-cua**（v0.2.5，beta，AI 輔助開發，Windows/macOS 實機測試待完成，Linux 已通過 protocol 測試）：Windows／Linux／macOS 待命式 computer-use MCP。**三個平台安裝都不需要管理員權限**（Windows EXE/MSI 都是 per-user 裝到 `%LOCALAPPDATA%`；Linux `./install-linux.sh`、macOS `./install-macos.sh` 都是 per-user＋用戶級 autostart）。Agent 隨時可連，但未經你批准（電腦 popup 預設 No，或聊天批准）看不到也控不了任何東西；popup 顯示 agent 名稱和用途，批准時長可選 30 分鐘／2 小時／8 小時／永久，之後可在設定更改或撤銷。Windows 原生 PowerShell 5.1；Linux/macOS 用 Python 3 標準庫（`cua-server.py`，免 pip 套件），預設只綁 `127.0.0.1:18766`，請放在你自己的 tunnel + Access 後面（例如 `cua.example.com`），**不要直接暴露上網**。GUI 跟隨 Windows 顯示語言（英文／中文），黑白主題。
+**standby-cua**（v0.2.6，beta，AI 輔助開發，Windows/macOS 實機測試待完成，Linux 已通過 protocol 測試）：Windows／Linux／macOS 待命式 computer-use MCP。**三個平台安裝都不需要管理員權限**（Windows EXE/MSI 都是 per-user 裝到 `%LOCALAPPDATA%`；Linux `./install-linux.sh`、macOS `./install-macos.sh` 都是 per-user＋用戶級 autostart）。Agent 隨時可連，但未經你批准（電腦 popup 預設 No，或聊天批准）看不到也控不了任何東西；popup 顯示 agent 名稱和用途，批准時長可選 30 分鐘／2 小時／8 小時／永久，之後可在設定更改或撤銷。Windows 原生 PowerShell 5.1；Linux/macOS 用 Python 3 標準庫（`cua-server.py`，免 pip 套件），預設只綁 `127.0.0.1:18766`，請放在你自己的 tunnel + Access 後面（例如 `cua.example.com`），**不要直接暴露上網**。GUI 跟隨 Windows 顯示語言（英文／中文），黑白主題。
 
 - 安裝：EXE／MSI 安裝程式沒有 token 欄位，不填也能安裝成功（未簽名，SmartScreen 可能警告；運行前先核對 Release 頁公布的 SHA256）。安裝後打開 GUI，第一次執行精靈設定自動啟動、隧道（Quick Tunnel 試用或 Named Tunnel，見 [docs/TUNNEL-TUTORIAL.md](docs/TUNNEL-TUTORIAL.md)）和 agent 配對。
 - 配對：在 GUI 選 **Add agent** 得到 6 位數一次性配對碼（10 分鐘過期，錯 5 次失效），agent 以 `POST /pair` 換取自己的永久 per-agent token，之後以 `X-CUA-Token` 標頭連接。配對只是識別身份，不會解鎖。
