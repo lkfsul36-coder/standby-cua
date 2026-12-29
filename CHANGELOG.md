@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.10
+- Windows GUI redesign: soft light/dark palette (no pure-black
+  rectangle), logo header with status pill, rounded step cards
+  (1 Add agent / 2 Tunnel / 3 Approve) in the setup wizard, and
+  custom-painted rounded buttons/cards with hover states in the
+  wizard, main status, pairing, tunnel and settings windows.
+  Buttons previously rendered as flat rectangles because rounding
+  was only applied on resize.
+
 ## 0.2.9
 - Fix garbled Chinese / parse errors on Windows PowerShell 5.1:
   `gui-cua.ps1`, `approve-popup-cua.ps1`, `approve-admin-popup.ps1`
