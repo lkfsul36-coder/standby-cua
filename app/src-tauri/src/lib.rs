@@ -219,6 +219,24 @@ fn open_audit_log() {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .setup(|app| {
+            // Own tray icon (app logo), like WARP: click shows the window.
+            use tauri::tray::TrayIconBuilder;
+            use tauri::Manager;
+            let icon = app.default_window_icon().cloned();
+            let mut tray = TrayIconBuilder::with_id("standby-cua")
+                .tooltip("standby-cua - locked by default")
+                .on_tray_icon_event(|tray, event| {
+                    if let tauri::tray::TrayIconEvent::Click { .. } = event {
+                        if let Some(w) = tray.app_handle().get_webview_window("main") {
+                            let _ = w.show(); let _ = w.set_focus();
+                        }
+                    }
+                });
+            if let Some(icon) = icon { tray = tray.icon(icon); }
+            tray.build(app)?;
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             get_state, pair_code, decide_approval, lock_all, revoke_agent,
             remove_agent, rename_agent, set_mode, set_reduce_animations,
