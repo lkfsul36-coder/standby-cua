@@ -13,6 +13,7 @@ Current version: **v0.2.3** (beta). This is an AI-assisted project; Windows and 
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-0078D6.svg)](#install)
 [![No admin](https://img.shields.io/badge/install-no%20admin%20needed-green.svg)](#install)
 [![MCP](https://img.shields.io/badge/protocol-MCP%20over%20HTTP-black.svg)](#tools-40)
+[![lkfsul36-coder/standby-cua MCP server](https://glama.ai/mcp/servers/lkfsul36-coder/standby-cua/badges/score.svg)](https://glama.ai/mcp/servers/lkfsul36-coder/standby-cua)
 
 Stdio clients/registries: `python3 bridge.py` (env `STANDBY_CUA_URL`, `STANDBY_CUA_TOKEN`) lists the 40 tools and forwards to your local server; `python3 build-mcpb.py` builds the `.mcpb` bundle for MCP Registry/Smithery.
 
@@ -208,6 +209,15 @@ The installers are **unsigned**, so Windows SmartScreen may warn on first
 run (More info → Run anyway). Before running, compare the file's SHA256
 hash with the SHA256 published on the release page; do not run the
 installer if they differ.
+
+### VirusTotal
+
+Per-release VirusTotal report links will be listed here once the scan of
+each release installer completes — no clean verdict is claimed until a
+real report is linked:
+
+- `standby-cua-setup.exe`: report pending
+- `standby-cua.msi`: report pending
 
 **After installing**, open the standby-cua GUI. The first-run wizard sets
 up autostart (standby, locked until you approve), the tunnel (Quick
