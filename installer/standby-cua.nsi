@@ -10,14 +10,14 @@ RequestExecutionLevel user
 !include "nsDialogs.nsh"
 
 !define APPNAME "standby-cua"
-!define VERSION "0.1.6"
+!define VERSION "0.1.7"
 !define PUBLISHER "Ethanforyou"
 
 Name "${APPNAME}"
 OutFile "standby-cua-setup.exe"
 InstallDir "$LOCALAPPDATA\standby-cua"
 InstallDirRegKey HKCU "Software\${APPNAME}" "InstallDir"
-VIProductVersion "0.1.6.0"
+VIProductVersion "0.1.7.0"
 VIAddVersionKey "ProductName" "${APPNAME}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"
@@ -28,6 +28,9 @@ Var AutoStart
 Var OptionsPageDialog
 Var AutoStartBox
 
+!system 'powershell -NoProfile -ExecutionPolicy Bypass -File "..\assets\make-logo.ps1"'
+!define MUI_ICON "..\assets\logo.ico"
+!define MUI_UNICON "..\assets\logo.ico"
 !define MUI_FINISHPAGE_TEXT "standby-cua is installed. Setup continues in the GUI first-run wizard (pairing code + tunnel) - no tokens were needed for this install."
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_TEXT "Open standby-cua GUI to finish setup (pairing + tunnel)"
@@ -94,6 +97,9 @@ Section "Install"
   File "..\LICENSE"
   File "..\SECURITY.md"
   File "..\VERSION"
+  SetOutPath "$INSTDIR\assets"
+  File "..\assets\logo.ico"
+  File "..\assets\logo.png"
   SetOutPath "$INSTDIR\docs"
   File "..\docs\TUNNEL-TUTORIAL.md"
   SetOutPath "$INSTDIR"
@@ -118,6 +124,7 @@ Section "Install"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "DisplayName" "${APPNAME}"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "Publisher" "${PUBLISHER}"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "DisplayIcon" "$INSTDIR\assets\logo.ico"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "NoModify" 1
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "NoRepair" 1
@@ -147,6 +154,9 @@ Section "Uninstall"
   Delete "$INSTDIR\LICENSE"
   Delete "$INSTDIR\SECURITY.md"
   Delete "$INSTDIR\VERSION"
+  Delete "$INSTDIR\assets\logo.ico"
+  Delete "$INSTDIR\assets\logo.png"
+  RMDir "$INSTDIR\assets"
   Delete "$INSTDIR\docs\TUNNEL-TUTORIAL.md"
   RMDir "$INSTDIR\docs"
   Delete "$INSTDIR\cloudflared.exe"

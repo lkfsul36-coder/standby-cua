@@ -5,6 +5,9 @@
 param([int]$Port = 18766, [switch]$Wizard)
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
+$script:AppIcon = $null
+try { $icoPath = Join-Path $PSScriptRoot 'assets\logo.ico'; if (Test-Path $icoPath) { $script:AppIcon = New-Object System.Drawing.Icon($icoPath) } } catch {}
+function Set-FormIcon($form) { if ($script:AppIcon) { $form.Icon = $script:AppIcon } }
 $zh = [System.Globalization.CultureInfo]::CurrentUICulture.Name -like 'zh*'
 function L($en,$zht) { if ($zh) { return $zht } else { return $en } }
 $agentsFile = Join-Path $PSScriptRoot 'agents.json'
@@ -55,6 +58,7 @@ function New-PairingCode {
 function Show-Pairing {
   $code = New-PairingCode
   $f = New-Object System.Windows.Forms.Form
+  Set-FormIcon $f
   $f.Text = L 'Add agent - pairing code' '新增 agent - 配對碼'
   $f.ClientSize = New-Object System.Drawing.Size 460, 340
   $f.FormBorderStyle='FixedDialog'; $f.MaximizeBox=$false; $f.StartPosition='CenterScreen'; $f.TopMost=$true
@@ -86,6 +90,7 @@ function Show-Pairing {
 # ---------- tunnel tutorial / setup ----------
 function Show-TunnelWizard {
   $f = New-Object System.Windows.Forms.Form
+  Set-FormIcon $f
   $f.Text = L 'Tunnel setup' 'Tunnel 設定'
   $f.ClientSize = New-Object System.Drawing.Size 640, 560
   $f.FormBorderStyle='FixedDialog'; $f.MaximizeBox=$false; $f.StartPosition='CenterScreen'
@@ -166,6 +171,7 @@ NAMED TUNNEL + ACCESS（穩定，推薦）：
 # ---------- settings / agents / queue ----------
 function Show-Settings {
   $f = New-Object System.Windows.Forms.Form
+  Set-FormIcon $f
   $f.Text = L 'Settings - agents, queue, clipboard' '設定 - agents、排隊、剪貼簿'
   $f.ClientSize = New-Object System.Drawing.Size 640, 560
   $f.FormBorderStyle='FixedDialog'; $f.MaximizeBox=$false; $f.StartPosition='CenterScreen'
@@ -286,6 +292,7 @@ function Show-Settings {
 # ---------- first-run wizard ----------
 function Show-Wizard {
   $f = New-Object System.Windows.Forms.Form
+  Set-FormIcon $f
   $f.Text = L 'standby-cua setup wizard' 'standby-cua 設定精靈'
   $f.ClientSize = New-Object System.Drawing.Size 560, 440
   $f.FormBorderStyle='FixedDialog'; $f.MaximizeBox=$false; $f.StartPosition='CenterScreen'
@@ -310,6 +317,7 @@ function Show-Wizard {
 
 # ---------- main status window ----------
 $form = New-Object System.Windows.Forms.Form
+Set-FormIcon $form
 $form.Text = 'standby-cua'
 $form.ClientSize = New-Object System.Drawing.Size 400, 560
 $form.FormBorderStyle='FixedSingle'; $form.MaximizeBox=$false; $form.StartPosition='CenterScreen'

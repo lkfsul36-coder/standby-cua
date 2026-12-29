@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.7
+- Logo: `assets/logo.png` / `logo.svg` / multi-size `logo.ico`, shown at the top of the README, used as the NSIS installer/uninstaller icon, MSI product icon (ARPPRODUCTICON) and GUI window icon. Tray keeps its coloured status dot (offline/locked/approved).
+
 ## 0.1.6
 - Agent names: agent reports its own name at pairing; duplicates auto-numbered (Muse, Muse 2); owner can edit agent names in GUI settings. Unlimited paired agents. Revoking/removing an agent now asks for confirmation.
 - Quick Tunnel URL changes: recorded to tunnel.json, shown in GUI, Windows balloon notification on change, and reported to agents in pairing response, session_status and MCP initialize instructions with a may-change warning. GUI suggests a long-term Named Tunnel on every start until one is set up.
