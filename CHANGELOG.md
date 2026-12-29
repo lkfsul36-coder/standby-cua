@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.3
+
+- First-start guide page: choose Try it (Quick Tunnel) or Long-term (Named Tunnel); choice is marked down in config.json and auto-started before Copy prompt. Copy prompt / MCP config / MCP URL are blocked with a warning until a real tunnel URL is ready — never copies a placeholder. Quick Tunnel URL is now captured from cloudflared into tunnel.json; Named Tunnel asks for hostname so its URL is filled in. Docs: docs/FIRST-START.md.
+
 ## 0.3.2
 
 - Add Agent main button is now Copy prompt (pairing code + tunnel URL + connection instructions in one paste); Copy code is secondary. Tauri and Windows GUI.

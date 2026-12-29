@@ -7,21 +7,23 @@ import { Switch } from '@/components/ui/switch'
 import { ShieldCheck, Lock, Unlock, Eye, MousePointer2, Plus, Trash2, Pencil, Copy, Check, Globe, Zap, Link2, Settings2, Users, Sparkles, X, Timer, ChevronRight } from 'lucide-react'
 
 type Agent={id:string;name:string;mode:string;approved:boolean;approvalMode:string;approvedUntil:string|null}
-type State={version:string;agents:Agent[];controller:string|null;tunnel:{mode:string;url:string|null;stable:boolean};reduceAnimations:boolean;pending:{agentId:string;agentName:string;purpose:string;requested:string}|null;queue:string[]}
-const demo:State={version:'0.3.2',agents:[{id:'1',name:'Muse',mode:'guide',approved:false,approvalMode:'none',approvedUntil:null}],controller:null,tunnel:{mode:'none',url:null,stable:false},reduceAnimations:false,pending:null,queue:[]}
+type State={version:string;agents:Agent[];controller:string|null;tunnel:{mode:string;url:string|null;stable:boolean};tunnelChoice:string|null;firstRunDone:boolean;reduceAnimations:boolean;pending:{agentId:string;agentName:string;purpose:string;requested:string}|null;queue:string[]}
+const demo:State={version:'0.3.2',agents:[{id:'1',name:'Muse',mode:'guide',approved:false,approvalMode:'none',approvedUntil:null}],controller:null,tunnel:{mode:'none',url:null,stable:false},tunnelChoice:null,firstRunDone:false,reduceAnimations:false,pending:null,queue:[]}
 async function cmd<T>(name:string,args?:Record<string,unknown>):Promise<T>{
   try{ return await invoke<T>(name,args) }catch{ throw new Error('backend-unavailable') }
 }
 export default function App(){
   const [s,setS]=useState<State>(demo); const [live,setLive]=useState(false)
-  const [tab,setTab]=useState<'home'|'agents'|'tunnel'|'settings'>('home')
+  const [tab,setTab]=useState<'home'|'guide'|'agents'|'tunnel'|'settings'>('home')
   const [code,setCode]=useState(''); const [copied,setCopied]=useState('')
-  const [token,setToken]=useState(''); const [msg,setMsg]=useState(''); const [toast,setToast]=useState(''); const [gen,setGen]=useState(false)
-  const refresh=useCallback(async()=>{ try{ setS(await cmd<State>('get_state')); setLive(true) }catch{ setLive(false) } },[])
+  const [token,setToken]=useState(''); const [hostname,setHostname]=useState(''); const guided=useRef(false); const [msg,setMsg]=useState(''); const [toast,setToast]=useState(''); const [gen,setGen]=useState(false)
+  const refresh=useCallback(async()=>{ try{ const st=await cmd<State>('get_state'); setS(st); setLive(true); return st }catch{ setLive(false); return null } },[])
   useEffect(()=>{ refresh(); const t=setInterval(refresh,2000); return ()=>clearInterval(t) },[refresh])
+  // First start: guide page to choose Try (Quick) vs Long-term (Named).
+  useEffect(()=>{ if(live&&!guided.current&&!s.firstRunDone&&s.tunnel.mode==='none'){ guided.current=true; setTab('guide') } },[live,s.firstRunDone,s.tunnel.mode])
   const act=async(fn:()=>Promise<unknown>,ok='Done')=>{ try{ await fn(); setMsg(ok); refresh() }catch{ setMsg('Open the desktop app to use this action (browser preview is read-only).') } }
 
-  const showToast=(m:string)=>{setToast(m); setTimeout(()=>setToast(''),2200)}
+  const showToast=(m:string,ms=2200)=>{setToast(m); setTimeout(()=>setToast(''),ms)}
   const copyText=async(text:string,label:string)=>{
     try{ await navigator.clipboard.writeText(text) }catch{
       const ta=document.createElement('textarea'); ta.value=text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove()
@@ -33,11 +35,35 @@ export default function App(){
     catch{ showToast('Open the desktop app to generate a code') } finally{ setGen(false) } },[gen])
   // Pre-generate as soon as Agents tab opens so copy is instant.
   useEffect(()=>{ if(tab==='agents'&&!code) genCode() },[tab]) // eslint-disable-line
-  const baseUrl=s.tunnel.url||'https://YOUR-TUNNEL-URL'
-  const buildPrompt=(c:string)=>`Connect to my standby-cua computer-use MCP server.\n\n1. Pair first (code expires in 10 minutes, one-time):\n   POST ${baseUrl}/pair  with JSON {"code":"${c||'PAIRING_CODE'}","agent_name":"<your name>"}\n   Save the returned token. Never share it.\n2. Then add this MCP server (Streamable HTTP):\n   URL: ${baseUrl}/mcp\n   Header: X-CUA-Token: <token from step 1>\n3. Call session_status, then session_request with your purpose. I must approve on my PC (Guide = you point, I click; Control = you operate) before anything runs. You start locked.\n\nHow to control (read this):\n- Tools: call tools/list after connecting (40 tools: session_status/session_request/session_revoke, screen_capture, click/click_text/type/key/scroll/drag, guide_show/guide_next/guide_close/guide_status, shell/file/process/clipboard/window tools).\n- Guide vs Control: Guide = you point with guide_show (highlight + step card), the user clicks; Control = you operate directly. Ask for the mode you need in session_request; the user chooses and can switch/lock any time.\n- Screenshot first: always screen_capture before acting and after each action to verify; never click blind. Prefer click_text/UI elements over raw coordinates when available.\n- Approval: you start locked; nothing runs until the user approves on the PC (name + purpose shown). Approval expires (default 2h); admin actions need separate one-time approval with a 5s cooldown; dangerous shell commands need extra approval.\n- Orange cursor/frame: while you guide or control, an orange frame and orange AI cursor show the user exactly where you are acting; they disappear when locked.\n- Audit: every action is logged (text only, 30 days) with your agent name.\n- Revoke: the user can lock/revoke you instantly in the GUI/tray or by saying stop; call session_revoke yourself when finished. If a call returns LOCKED, stop and ask the user to approve again.`
-  const agentPrompt=buildPrompt(code)
-  const copyPrompt=async()=>{ let c=code; if(!c){ setGen(true); showToast('Generating code…'); try{ c=await cmd<string>('pair_code'); setCode(c) }catch{ showToast('Open the desktop app to generate a code'); setGen(false); return } setGen(false) } await copyText(buildPrompt(c),'prompt (code + URL + instructions)') }
-  const mcpConfig=JSON.stringify({mcpServers:{'standby-cua':{url:baseUrl+'/mcp',headers:{'X-CUA-Token':'<token returned by POST /pair>'}}}},null,2)
+  const baseUrl=s.tunnel.url
+  const buildPrompt=(c:string,url:string)=>`Connect to my standby-cua computer-use MCP server.\n\n1. Pair first (code expires in 10 minutes, one-time):\n   POST ${url}/pair  with JSON {"code":"${c||'PAIRING_CODE'}","agent_name":"<your name>"}\n   Save the returned token. Never share it.\n2. Then add this MCP server (Streamable HTTP):\n   URL: ${url}/mcp\n   Header: X-CUA-Token: <token from step 1>\n3. Call session_status, then session_request with your purpose. I must approve on my PC (Guide = you point, I click; Control = you operate) before anything runs. You start locked.\n\nHow to control (read this):\n- Tools: call tools/list after connecting (40 tools: session_status/session_request/session_revoke, screen_capture, click/click_text/type/key/scroll/drag, guide_show/guide_next/guide_close/guide_status, shell/file/process/clipboard/window tools).\n- Guide vs Control: Guide = you point with guide_show (highlight + step card), the user clicks; Control = you operate directly. Ask for the mode you need in session_request; the user chooses and can switch/lock any time.\n- Screenshot first: always screen_capture before acting and after each action to verify; never click blind. Prefer click_text/UI elements over raw coordinates when available.\n- Approval: you start locked; nothing runs until the user approves on the PC (name + purpose shown). Approval expires (default 2h); admin actions need separate one-time approval with a 5s cooldown; dangerous shell commands need extra approval.\n- Orange cursor/frame: while you guide or control, an orange frame and orange AI cursor show the user exactly where you are acting; they disappear when locked.\n- Audit: every action is logged (text only, 30 days) with your agent name.\n- Revoke: the user can lock/revoke you instantly in the GUI/tray or by saying stop; call session_revoke yourself when finished. If a call returns LOCKED, stop and ask the user to approve again.`
+  const agentPrompt=baseUrl?buildPrompt(code,baseUrl):''
+  // Block placeholder prompts: auto-start the chosen tunnel first, wait for a real URL.
+  const ensureTunnelUrl=async():Promise<string|null>=>{
+    if(s.tunnel.url) return s.tunnel.url
+    const choice=s.tunnelChoice
+    if(!choice){ showToast('⚠ Choose Try or Long-term tunnel first — prompt not copied',4500); setTab('guide'); return null }
+    if(choice==='named'){ showToast('⚠ Long-term tunnel not ready: enter hostname + token — prompt not copied',4500); setTab('tunnel'); return null }
+    if(choice!=='quick'){ showToast('⚠ No tunnel chosen yet — prompt not copied',4500); setTab('guide'); return null }
+    showToast('Starting Quick Tunnel… waiting for URL',8000)
+    try{ await cmd('start_quick_tunnel') }catch(e){ showToast('⚠ Could not start Quick Tunnel (cloudflared missing?) — prompt not copied',5000); setTab('tunnel'); return null }
+    for(let i=0;i<30;i++){ await new Promise(r=>setTimeout(r,1000)); const st=await refresh(); if(st?.tunnel.url) return st.tunnel.url }
+    showToast('⚠ Tunnel URL not ready yet — prompt not copied. Try again in a few seconds.',5000); setTab('tunnel'); return null
+  }
+  const chooseTunnel=async(choice:'quick'|'named'|'skip')=>{
+    try{ await cmd('set_tunnel_choice',{choice}) }catch{ showToast('Open the desktop app to save your choice'); return }
+    await refresh()
+    if(choice==='quick'){ showToast('Try it: starting Quick Tunnel…',8000); try{ await cmd('start_quick_tunnel') }catch{ showToast('⚠ cloudflared not found — install it, then Start Quick Tunnel',5000) } setTab('agents') }
+    else if(choice==='named'){ setTab('tunnel') }
+    else setTab('home')
+  }
+  const copyPrompt=async()=>{
+    const url=await ensureTunnelUrl(); if(!url) return
+    let c=code; if(!c){ setGen(true); showToast('Generating code…'); try{ c=await cmd<string>('pair_code'); setCode(c) }catch{ showToast('Open the desktop app to generate a code'); setGen(false); return } setGen(false) }
+    await copyText(buildPrompt(c,url),'prompt (code + URL + instructions)')
+  }
+  const copyMcpConfig=async()=>{ const url=await ensureTunnelUrl(); if(!url) return; await copyText(JSON.stringify({mcpServers:{'standby-cua':{url:url+'/mcp',headers:{'X-CUA-Token':'<token returned by POST /pair>'}}}},null,2),'MCP config') }
+  const copyMcpUrl=async()=>{ const url=await ensureTunnelUrl(); if(!url) return; await copyText(url+'/mcp','MCP URL') }
   const controlling=s.agents.find(a=>a.id===s.controller)
   const approved=s.agents.filter(a=>a.approved)
   return <div className={`min-h-screen ${s.reduceAnimations?'no-anim':''}`}>
@@ -78,6 +104,26 @@ export default function App(){
         </CardContent></Card>
       </>}
 
+      {tab==='guide'&&<>
+        <section className="text-center py-4 slideup">
+          <h1 className="text-3xl font-extrabold tracking-tight">How will your agent reach this PC?</h1>
+          <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-zinc-400">First start guide — choose one. We mark it down and auto-start it before Copy prompt. You can change later in Tunnel. Locked by default either way.</p>
+        </section>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Card className="border-orange-500/50"><CardContent>
+            <Zap className="text-orange-400"/><h3 className="mt-3 text-lg font-bold">Try it — Quick Tunnel</h3>
+            <p className="mt-1 text-xs leading-5 text-zinc-500">No account, no domain. Instant temporary URL, changes on restart. Best to test now.</p>
+            <Button className="mt-4 w-full" onClick={()=>chooseTunnel('quick')}>Try it now</Button>
+          </CardContent></Card>
+          <Card><CardContent>
+            <Link2 className="text-sky-400"/><h3 className="mt-3 text-lg font-bold">Long-term — Named Tunnel</h3>
+            <p className="mt-1 text-xs leading-5 text-zinc-500">Stable URL on your own domain (free cc.cd / dpdns.org work) + Cloudflare Access. Best for everyday use.</p>
+            <Button variant="secondary" className="mt-4 w-full" onClick={()=>chooseTunnel('named')}>Set up long-term</Button>
+          </CardContent></Card>
+        </div>
+        <p className="text-center"><button className="text-xs text-zinc-500 underline" onClick={()=>chooseTunnel('skip')}>Skip for now (agent on this PC only)</button></p>
+      </>}
+
       {tab==='agents'&&<>
         <h2 className="text-2xl font-bold flex items-center gap-2"><Users/> Agents</h2>
         <Card><CardContent>
@@ -95,10 +141,10 @@ export default function App(){
             <p className="text-xs text-zinc-500 mt-1">Works for Claude, Cursor, ChatGPT/Codex, Gemini CLI and other MCP agents. {s.tunnel.url?'Tunnel URL is filled in.':'Start a tunnel first so the URL is filled in automatically.'}</p>
             <div className="mt-3 flex flex-wrap gap-2">
               <Button size="sm" variant="secondary" onClick={copyPrompt}><Copy size={14}/> Copy prompt</Button>
-              <Button size="sm" variant="secondary" onClick={()=>copyText(mcpConfig,'MCP config')}><Copy size={14}/> Copy MCP config (Claude/Cursor)</Button>
-              <Button size="sm" variant="ghost" onClick={()=>copyText(baseUrl+'/mcp','MCP URL')}><Link2 size={14}/> Copy MCP URL</Button>
+              <Button size="sm" variant="secondary" onClick={copyMcpConfig}><Copy size={14}/> Copy MCP config (Claude/Cursor)</Button>
+              <Button size="sm" variant="ghost" onClick={copyMcpUrl}><Link2 size={14}/> Copy MCP URL</Button>
             </div>
-            <pre className="mt-3 max-h-36 overflow-auto whitespace-pre-wrap rounded-xl bg-zinc-900 p-3 text-[11px] leading-5 text-zinc-400">{agentPrompt}</pre>
+            {baseUrl?<pre className="mt-3 max-h-36 overflow-auto whitespace-pre-wrap rounded-xl bg-zinc-900 p-3 text-[11px] leading-5 text-zinc-400">{agentPrompt}</pre>:<div className="mt-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs leading-5 text-amber-300">⚠ No tunnel URL yet. Copy prompt is blocked until a real URL is ready — it will auto-start your chosen tunnel first. <button className="underline font-bold" onClick={()=>setTab(s.tunnelChoice?'tunnel':'guide')}>{s.tunnelChoice?'Open tunnel setup':'Choose Try or Long-term'}</button></div>}
           </div>
         </CardContent></Card>
         {s.agents.length===0&&<p className="text-center text-sm text-zinc-500 py-8">No agents paired yet.</p>}
@@ -121,13 +167,14 @@ export default function App(){
           <Card className="border-orange-500/40"><CardContent>
             <Zap className="text-orange-400"/><h3 className="mt-3 font-bold">Quick Tunnel</h3>
             <p className="mt-1 text-xs leading-5 text-zinc-500">Try it now. No Cloudflare account, instant temporary URL. URL changes on restart.</p>
-            <Button className="mt-4 w-full" onClick={()=>act(()=>cmd('start_quick_tunnel'),'Quick Tunnel starting…')}>Start Quick Tunnel</Button>
+            <Button className="mt-4 w-full" onClick={()=>chooseTunnel('quick')}>Start Quick Tunnel</Button>
           </CardContent></Card>
           <Card><CardContent>
             <Link2 className="text-sky-400"/><h3 className="mt-3 font-bold">Named Tunnel + Access</h3>
             <p className="mt-1 text-xs leading-5 text-zinc-500">Stable URL for everyday use. Needs your domain on Cloudflare (free cc.cd / dpdns.org work).</p>
-            <input type="password" value={token} onChange={e=>setToken(e.target.value)} placeholder="Paste tunnel token (stored only here)" className="mt-4 w-full rounded-full border border-zinc-700 bg-zinc-950 px-4 py-2.5 text-sm outline-none focus:border-orange-500"/>
-            <Button variant="secondary" className="mt-3 w-full" onClick={()=>act(()=>cmd('save_named_tunnel',{token}),'Named tunnel saved')}>Save + start</Button>
+            <input value={hostname} onChange={e=>setHostname(e.target.value)} placeholder="Hostname e.g. cua.your-domain.com" className="mt-4 w-full rounded-full border border-zinc-700 bg-zinc-950 px-4 py-2.5 text-sm outline-none focus:border-orange-500"/>
+            <input type="password" value={token} onChange={e=>setToken(e.target.value)} placeholder="Paste tunnel token (stored only here)" className="mt-3 w-full rounded-full border border-zinc-700 bg-zinc-950 px-4 py-2.5 text-sm outline-none focus:border-orange-500"/>
+            <Button variant="secondary" className="mt-3 w-full" onClick={()=>act(async()=>{await cmd('set_tunnel_choice',{choice:'named'});await cmd('save_named_tunnel',{token,hostname})},'Named tunnel saved — URL filled in')}>Save + start</Button>
           </CardContent></Card>
         </div>
         {s.tunnel.url&&<Card><CardContent className="flex items-center justify-between gap-3"><div className="min-w-0"><div className="text-xs text-zinc-500">Current URL {s.tunnel.stable?'· stable':'· may change on restart'}</div><div className="truncate font-mono text-sm">{s.tunnel.url}</div></div>

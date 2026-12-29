@@ -15,6 +15,8 @@ In this tutorial `example.com` is a placeholder. Replace it with your own
 domain. Never paste a real tunnel token, service-token secret, pairing
 code, or agent token into a public page, an issue, or a git commit.
 
+First start asks Try vs Long-term and marks the choice down; Copy prompt auto-starts it and is blocked without a real URL — see [FIRST-START.md](FIRST-START.md).
+
 ---
 
 # English

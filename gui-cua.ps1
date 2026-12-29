@@ -293,6 +293,25 @@ function Refresh-Theme($root) {
   if ($root) { $root.BackColor=C $pal.bg; $root.Invalidate($true) }
 }
 
+
+# ---------- tunnel choice (marked down on first start) ----------
+function Get-TunnelUrl {
+  try { $tj=Get-Content $tunnelFile -Raw | ConvertFrom-Json; if ($tj.url) { return $tj.url } } catch {}
+  return $null
+}
+function Set-TunnelChoice($choice) {
+  $configFile = Join-Path $PSScriptRoot 'config.json'
+  $cfg = Read-Json $configFile ([pscustomobject]@{}); if (-not $cfg) { $cfg=[pscustomobject]@{} }
+  $cfg | Add-Member -NotePropertyName tunnelChoice -NotePropertyValue $choice -Force
+  $cfg | Add-Member -NotePropertyName firstRunDone -NotePropertyValue $true -Force
+  Write-Json $configFile $cfg
+}
+function Get-TunnelChoice {
+  $cfg = Read-Json (Join-Path $PSScriptRoot 'config.json') $null
+  if ($cfg -and $cfg.tunnelChoice) { return $cfg.tunnelChoice }
+  return $null
+}
+
 # ---------- pairing ----------
 function New-PairingCode {
   $rng=[System.Security.Cryptography.RandomNumberGenerator]::Create()
@@ -328,8 +347,21 @@ function Show-Pairing {
     $tm.Start()
   } 'bg'
   $promptBtn=New-Btn $f (L 'Copy prompt' '複製提示') 28 342 224 50 $true {
-    $url='https://YOUR-TUNNEL-URL'
-    try { $tj=Get-Content (Join-Path $PSScriptRoot 'tunnel.json') -Raw | ConvertFrom-Json; if ($tj.url) { $url=$tj.url } } catch {}
+    $url=Get-TunnelUrl
+    if (-not $url) {
+      $choice=Get-TunnelChoice
+      if ($choice -eq 'quick') {
+        $this.Text = L 'Starting tunnel...' '啟動 tunnel 中...'
+        Start-Process wscript.exe -ArgumentList ('"'+(Join-Path $PSScriptRoot 'launch-hidden.vbs')+'"'),'tunnel-quick' -WindowStyle Hidden
+        for ($i=0; $i -lt 40 -and -not $url; $i++) { Start-Sleep -Milliseconds 500; [System.Windows.Forms.Application]::DoEvents(); $url=Get-TunnelUrl }
+      }
+      if (-not $url) {
+        $this.Text = L 'Copy prompt' '複製提示'
+        [void][System.Windows.Forms.MessageBox]::Show((L 'No tunnel URL yet - prompt NOT copied (it would contain a placeholder). Choose Try (Quick Tunnel) or Long-term (Named Tunnel) and start it first.' '未有 tunnel URL - 提示未複製（否則會有 placeholder）。請先選擇試用（Quick Tunnel）或長期（Named Tunnel）並啟動。'),'standby-cua')
+        Show-TunnelWizard
+        return
+      }
+    }
     $prompt = "Connect to my standby-cua computer-use MCP server.`n1. Pair (10 min, one-time): POST $url/pair with JSON {`"code`":`"$($script:pairCode)`",`"agent_name`":`"<your name>`"} - save the returned token, never share it.`n2. Add MCP server (Streamable HTTP): URL $url/mcp with header X-CUA-Token: <token from step 1>.`n3. Call session_status, then session_request with your purpose. I must approve on my PC (Guide = you point, I click; Control = you operate). You start locked.`n`nHow to control (read this):`n- Tools: call tools/list after connecting (40 tools: session_status/session_request/session_revoke, screen_capture, click/click_text/type/key/scroll/drag, guide_show/guide_next/guide_close/guide_status, shell/file/process/clipboard/window tools).`n- Guide vs Control: Guide = you point with guide_show (highlight + step card), the user clicks; Control = you operate directly. Ask for the mode you need in session_request; the user chooses and can switch/lock any time.`n- Screenshot first: always screen_capture before acting and after each action to verify; never click blind. Prefer click_text/UI elements over raw coordinates when available.`n- Approval: you start locked; nothing runs until the user approves on the PC (name + purpose shown). Approval expires (default 2h); admin actions need separate one-time approval with a 5s cooldown; dangerous shell commands need extra approval.`n- Orange cursor/frame: while you guide or control, an orange frame and orange AI cursor show the user exactly where you are acting; they disappear when locked.`n- Audit: every action is logged (text only, 30 days) with your agent name.`n- Revoke: the user can lock/revoke you instantly in the GUI/tray or by saying stop; call session_revoke yourself when finished. If a call returns LOCKED, stop and ask the user to approve again."
     [System.Windows.Forms.Clipboard]::SetText($prompt)
     $this.Text = L 'Copied!' '已複製!'
@@ -401,10 +433,12 @@ NAMED TUNNEL + ACCESS（穩定，推薦）：
   Style-Input $tok
   $f.Controls.Add($tok)
   [void](New-Btn $f (L 'Start Quick Tunnel' '啟動 Quick Tunnel') 28 524 200 50 $true {
+    Set-TunnelChoice 'quick'
     Start-Process wscript.exe -ArgumentList ('"'+(Join-Path $PSScriptRoot 'launch-hidden.vbs')+'"'),'tunnel-quick' -WindowStyle Hidden
   } 'bg')
   [void](New-Btn $f (L 'Save + start named tunnel' '保存並啟動 Named Tunnel') 240 524 224 50 $false {
     if (-not $tok.Text.Trim()) { [void][System.Windows.Forms.MessageBox]::Show((L 'Paste the tunnel token first (step 3).' '請先貼上 tunnel token（步驟 3）。'),'standby-cua'); return }
+    Set-TunnelChoice 'named'
     Set-Content $tokenFile $tok.Text.Trim() -Encoding ascii
     Start-Process wscript.exe -ArgumentList ('"'+(Join-Path $PSScriptRoot 'launch-hidden.vbs')+'"'),'tunnel-install' -WindowStyle Hidden
   } 'bg')
@@ -605,12 +639,12 @@ function Show-Wizard {
   [void](Add-Header $f (L 'Welcome' '歡迎使用') `
     (L 'standby-cua setup - no tokens needed. Three quick steps:' 'standby-cua 設定 - 安裝不用 token。只需三步：') `
     (L 'Locked by default' '預設鎖定') '#EF4444')
-  [void](New-StepCard $f 104 1 (L 'Add your agent' '新增你的 agent') `
-    (L 'Get a 6-digit pairing code and give it to your agent.' '取得 6 位配對碼，交給你的 agent。') `
-    { Show-Pairing })
-  [void](New-StepCard $f 212 2 (L 'Set up a tunnel' '設定 tunnel') `
-    (L 'Only if the agent is not on this PC. Quick Tunnel to try, Named Tunnel for a stable URL.' 'agent 不在這台電腦才需要。Quick Tunnel 試用，Named Tunnel 有穩定 URL。') `
+  [void](New-StepCard $f 104 1 (L 'Choose: Try or Long-term tunnel' '選擇：試用或長期 tunnel') `
+    (L 'Try = Quick Tunnel, no account, temporary URL. Long-term = Named Tunnel, stable URL on your domain. We mark it down.' '試用 = Quick Tunnel，免帳號，臨時 URL。長期 = Named Tunnel，你域名上的穩定 URL。我們會記錄選擇。') `
     { Show-TunnelWizard })
+  [void](New-StepCard $f 212 2 (L 'Add your agent' '新增你的 agent') `
+    (L 'Copy prompt auto-starts your chosen tunnel, then paste it to your agent.' 'Copy prompt 會自動啟動你選的 tunnel，再貼給 agent。') `
+    { Show-Pairing })
   [void](New-StepCard $f 320 3 (L 'Approve when it connects' '連入時批准') `
     (L 'The agent connects locked. You approve its name, purpose and duration on this PC.' 'Agent 連入時保持鎖定，你在這台電腦批准其名稱、目的和時長。') `
     { [void][System.Windows.Forms.MessageBox]::Show((L "Nothing runs until you press Accept in the approval popup. Guide mode lets the AI point while you click; Control mode lets it drive. You can lock again at any time." "在批准彈窗按 Accept 前，什麼都不會執行。Guide 模式由 AI 指引、你來點擊；Control 模式由它操作。你隨時可以重新鎖定。"),'standby-cua') })

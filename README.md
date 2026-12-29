@@ -77,6 +77,8 @@ runs until you approve. Highlights:
 
 ## Remote access: Quick vs Named (stable) tunnel
 
+First start shows a guide page: **Try it (Quick Tunnel)** or **Long-term (Named Tunnel)** — your choice is marked down, auto-started before Copy prompt, and Copy prompt is blocked (never a placeholder) until a real URL is ready. See [docs/FIRST-START.md](docs/FIRST-START.md).
+
 The GUI wizard offers both tunnel options:
 
 | | Quick Tunnel | Named Tunnel + Access (stable, recommended) |

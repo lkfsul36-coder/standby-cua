@@ -7,7 +7,7 @@
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::fs;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -110,6 +110,8 @@ fn get_state() -> Value {
         "tunnel": if t.is_null() { json!({"mode":"none","url":null,"stable":false}) }
                   else { json!({"mode":t["mode"],"url":t["url"],"stable":t["mode"]=="named"}) },
         "reduceAnimations": read_json("config.json", json!({}))["reduceAnimations"] == true,
+        "tunnelChoice": read_json("config.json", json!({}))["tunnelChoice"],
+        "firstRunDone": read_json("config.json", json!({}))["firstRunDone"] == true,
         "pending": if pending.is_null() || pending["agentId"].is_null() { Value::Null } else { pending },
     })
 }
@@ -181,29 +183,54 @@ fn set_reduce_animations(on: bool) {
     write_json("config.json", &cfg);
 }
 #[tauri::command]
+fn set_tunnel_choice(choice: String) {
+    // Mark down Try (quick) vs Long-term (named) from the first-start guide.
+    let mut cfg = read_json("config.json", json!({}));
+    cfg["tunnelChoice"] = json!(choice); cfg["firstRunDone"] = json!(true);
+    write_json("config.json", &cfg); audit("tunnel-choice", &choice);
+}
+#[tauri::command]
 fn start_quick_tunnel() -> Result<(), String> {
-    // cloudflared writes the trycloudflare URL to stderr; setup-tunnel
-    // (legacy) / server records it in tunnel.json. Here we launch it and
-    // record mode=quick; URL appears via tunnel.json when recorded.
+    // Capture cloudflared stderr and record the real trycloudflare URL
+    // in tunnel.json so Copy prompt never contains a placeholder.
     let mut cmd = std::process::Command::new("cloudflared");
-    cmd.args(["tunnel", "--url", "http://127.0.0.1:18766"]);
+    cmd.args(["tunnel", "--url", "http://127.0.0.1:18766"])
+        .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped());
     hide_console(&mut cmd);
-    cmd.spawn().map_err(|e| format!("cloudflared not found: {e}. Install cloudflared first."))?;
+    let mut child = cmd.spawn().map_err(|e| format!("cloudflared not found: {e}. Install cloudflared first."))?;
     write_json("tunnel.json", &json!({"mode":"quick","url":null,"started":iso(now_s())}));
+    if let Some(stderr) = child.stderr.take() {
+        std::thread::spawn(move || {
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                if let Some(i) = line.find("https://") {
+                    let url: String = line[i..].chars().take_while(|c| c.is_ascii_alphanumeric() || "-.:/".contains(*c)).collect();
+                    if url.contains(".trycloudflare.com") {
+                        write_json("tunnel.json", &json!({"mode":"quick","url":url,"started":iso(now_s())}));
+                        audit("tunnel", &format!("quick url ready {url}"));
+                    }
+                }
+            }
+        });
+    }
     audit("tunnel", "quick started from GUI");
     Ok(())
 }
 #[tauri::command]
-fn save_named_tunnel(token: String) -> Result<(), String> {
+fn save_named_tunnel(token: String, hostname: String) -> Result<(), String> {
     let token = token.trim().to_string();
     if token.is_empty() { return Err("paste the tunnel token first".into()); }
+    let host = hostname.trim().trim_start_matches("https://").trim_start_matches("http://")
+        .split('/').next().unwrap_or("").trim().to_string();
+    if !host.contains('.') || host.contains(char::is_whitespace) {
+        return Err("enter your hostname first, e.g. cua.your-domain.com".into());
+    }
     let _ = fs::create_dir_all(home());
     fs::write(home().join("token.txt"), &token).map_err(|e| e.to_string())?;
     let mut cmd = std::process::Command::new("cloudflared");
     cmd.args(["tunnel", "run", "--token", &token]);
     hide_console(&mut cmd);
     cmd.spawn().map_err(|e| format!("cloudflared not found: {e}"))?;
-    write_json("tunnel.json", &json!({"mode":"named","url":null,"started":iso(now_s())}));
+    write_json("tunnel.json", &json!({"mode":"named","url":format!("https://{host}"),"started":iso(now_s())}));
     audit("tunnel", "named started from GUI");
     Ok(())
 }
@@ -253,7 +280,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_state, pair_code, decide_approval, lock_all, revoke_agent,
             remove_agent, rename_agent, set_mode, set_reduce_animations,
-            start_quick_tunnel, save_named_tunnel, open_audit_log
+            set_tunnel_choice, start_quick_tunnel, save_named_tunnel, open_audit_log
         ])
         .run(tauri::generate_context!())
         .expect("error while running standby-cua GUI");
