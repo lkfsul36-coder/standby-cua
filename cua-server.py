@@ -26,7 +26,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 IS_MAC = platform.system() == "Darwin"
 PORT = int(os.environ.get("CUA_PORT", "18766"))
 BIND = os.environ.get("CUA_BIND", "127.0.0.1")
@@ -414,6 +414,369 @@ def assert_not_system(path):
     if any(full == p or full.startswith(p + "/") for p in SYSTEM_PREFIXES):
         raise RuntimeError("system path blocked in file tools; owner must do this themselves (no admin flow on Linux/macOS yet)")
 
+
+# ---------- guide mode (AI points, user clicks) ----------
+# guide_show draws a colored box + label + ghost cursor + step card on the
+# owner's screen, one step at a time. The guide NEVER clicks: the owner
+# clicks themselves (click inside the box where click-detection is
+# available, the card's Next button, or Ctrl+Shift+Space). Requires an
+# approved agent, same as screenshot (the steps reveal screen layout).
+GUIDE_ACTIONS = {"click": "#2563eb", "copy": "#16a34a", "paste": "#ca8a04",
+                 "drag": "#ea580c", "type": "#9333ea", "look": "#6b7280"}
+
+def validate_guide_steps(a):
+    steps = a.get("steps")
+    if not isinstance(steps, list) or not (1 <= len(steps) <= 50):
+        raise RuntimeError("steps must be a list of 1-50 steps")
+    out = []
+    for i, st in enumerate(steps):
+        if not isinstance(st, dict):
+            raise RuntimeError(f"step {i+1} must be an object")
+        try:
+            x, y, w, h = (int(st[k]) for k in ("x", "y", "w", "h"))
+        except Exception:
+            raise RuntimeError(f"step {i+1} needs integer x,y,w,h")
+        if w <= 0 or h <= 0 or w > 10000 or h > 10000:
+            raise RuntimeError(f"step {i+1} w/h must be 1-10000")
+        action = str(st.get("action") or "click").lower()
+        if action not in GUIDE_ACTIONS:
+            raise RuntimeError(f"step {i+1} action must be one of {sorted(GUIDE_ACTIONS)}")
+        label = str(st.get("label") or st.get("title") or action)[:120]
+        out.append({"x": x, "y": y, "w": w, "h": h, "label": label,
+                    "action": action, "why": str(st.get("why") or "")[:300],
+                    "dangerous": bool(st.get("dangerous")),
+                    "until_key": str(st.get("until_key") or "")[:30]})
+    return out
+
+def guide_show(a, agent):
+    steps = validate_guide_steps(a)
+    gid = secrets.token_hex(6)
+    headless = os.environ.get("CUA_GUIDE_HEADLESS") == "1"
+    state = {"id": gid, "agentId": agent["id"], "agentName": agent["name"],
+             "title": str(a.get("title") or "Guide")[:120],
+             "steps": steps, "headless": headless, "created": iso(now())}
+    write_json("guide.json", state)
+    write_json("guide-command.json", {"id": gid, "seq": 0, "action": "show"})
+    if headless:
+        # Protocol-test mode only: no overlay is drawn.
+        write_json("guide-progress.json", {"id": gid, "index": 0,
+                                           "total": len(steps), "status": "showing"})
+    else:
+        try:
+            import tkinter  # noqa: F401
+        except Exception:
+            unsupported("guide_show", "tkinter not available; install python3-tk (Linux) or use the python.org build (macOS).")
+        if not IS_MAC and not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+            unsupported("guide_show", "no DISPLAY/WAYLAND_DISPLAY; guide overlay needs a desktop session.")
+        log = open(HOME / "guide-overlay.log", "ab")
+        proc = subprocess.Popen([sys.executable, str(Path(__file__).resolve()),
+                                 "guide-overlay"],
+                                stdout=log, stderr=log,
+                                stdin=subprocess.DEVNULL, start_new_session=True)
+        for _ in range(20):
+            prog = read_json("guide-progress.json", {})
+            if prog.get("id") == gid and prog.get("status") == "showing":
+                break
+            if proc.poll() is not None:
+                tail = ""
+                try:
+                    tail = (HOME / "guide-overlay.log").read_text(errors="replace")[-300:]
+                except Exception:
+                    pass
+                unsupported("guide_show", "overlay exited early: " + tail.strip())
+            time.sleep(0.1)
+    audit("guide_show", f"{len(steps)} steps", agent)
+    return {"ok": True, "guide_id": gid, "index": 0, "total": len(steps),
+            "note": "guide only shows; owner clicks themselves (box click where supported, Next button, or Ctrl+Shift+Space). Poll guide_status."}
+
+def guide_command(action, agent):
+    state = read_json("guide.json", {})
+    if not state.get("id"):
+        raise RuntimeError("no active guide")
+    prog = read_json("guide-progress.json", {})
+    if prog.get("id") == state["id"] and prog.get("status") in ("done", "closed"):
+        return {"ok": True, "status": prog["status"], "index": prog.get("index"),
+                "total": len(state.get("steps", []))}
+    if state.get("headless"):
+        idx = int(prog.get("index") or 0)
+        total = len(state["steps"])
+        if action == "close":
+            prog = {"id": state["id"], "index": idx, "total": total, "status": "closed"}
+        elif idx + 1 >= total:
+            prog = {"id": state["id"], "index": total, "total": total, "status": "done"}
+        else:
+            prog = {"id": state["id"], "index": idx + 1, "total": total, "status": "showing"}
+        write_json("guide-progress.json", prog)
+        return {"ok": True, **prog}
+    cmd = read_json("guide-command.json", {})
+    seq = int(cmd.get("seq") or 0) + 1 if cmd.get("id") == state["id"] else 1
+    write_json("guide-command.json", {"id": state["id"], "seq": seq, "action": action})
+    audit("guide_" + action, "", agent)
+    return {"ok": True, "sent": action, "note": "overlay applies it; poll guide_status"}
+
+def guide_status():
+    state = read_json("guide.json", {})
+    prog = read_json("guide-progress.json", {})
+    if not state.get("id"):
+        return {"active": False}
+    return {"active": prog.get("status") == "showing",
+            "guide_id": state["id"], "agent": state.get("agentName"),
+            "index": prog.get("index", 0), "total": len(state.get("steps", [])),
+            "status": prog.get("status", "unknown")}
+
+def run_guide_overlay():
+    """Tkinter overlay: border strips around the target (interior stays
+    click-through because no window covers it), label, ghost cursor and a
+    step card with Next/Close. Never clicks for the owner."""
+    import tkinter as tk
+    state = read_json("guide.json", {})
+    steps, gid = state.get("steps", []), state.get("id")
+    if not steps:
+        return
+    root = tk.Tk()
+    root.withdraw()
+    idx = [0]
+    seq = [0]
+    wins = []
+    ghost_from = [None]
+
+    def clear():
+        for w in wins:
+            try:
+                w.destroy()
+            except Exception:
+                pass
+        wins.clear()
+
+    def progress(status):
+        write_json("guide-progress.json",
+                   {"id": gid, "index": idx[0], "total": len(steps), "status": status})
+
+    def finish(status):
+        progress(status)
+        clear()
+        root.destroy()
+
+    def advance():
+        if idx[0] + 1 >= len(steps):
+            idx[0] = len(steps)
+            finish("done")
+        else:
+            idx[0] += 1
+            draw()
+
+    def strip(x, y, w, h, color):
+        win = tk.Toplevel(root)
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        win.configure(bg=color)
+        win.wm_geometry(f"{max(w,1)}x{max(h,1)}{x:+d}{y:+d}")
+        wins.append(win)
+        return win
+
+    def draw():
+        clear()
+        # orange frame around the whole screen (AI is guiding)
+        sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+        for (fx, fy, fw, fh) in [(0, 0, sw, 5), (0, sh - 5, sw, 5),
+                                 (0, 0, 5, sh), (sw - 5, 0, 5, sh)]:
+            strip(fx, fy, fw, fh, ORANGE)
+        st = steps[idx[0]]
+        color = GUIDE_ACTIONS[st["action"]]
+        x, y, w, h, t = st["x"], st["y"], st["w"], st["h"], 4
+        strip(x - t, y - t, w + 2 * t, t, color)
+        strip(x - t, y + h, w + 2 * t, t, color)
+        strip(x - t, y, t, h, color)
+        strip(x + w, y, t, h, color)
+        # label above the box (below if no room)
+        lab = tk.Toplevel(root)
+        lab.overrideredirect(True)
+        lab.attributes("-topmost", True)
+        tk.Label(lab, text=f"{idx[0]+1}. {st['label']}", bg=color, fg="white",
+                 font=("TkDefaultFont", 13, "bold"), padx=8, pady=3).pack()
+        lab.update_idletasks()
+        ly = y - t - lab.winfo_reqheight() if y > 60 else y + h + t
+        lab.wm_geometry(f"{x:+d}{ly:+d}")
+        wins.append(lab)
+        # step card, bottom centre of the primary screen
+        card = tk.Toplevel(root)
+        card.overrideredirect(True)
+        card.attributes("-topmost", True)
+        card.configure(bg="#111827")
+        why = ("\nWhy: " + st["why"]) if st.get("why") else ""
+        tk.Label(card, text=f"{state.get('title','Guide')} · Step {idx[0]+1}/{len(steps)} — {st['label']} "
+                            f"({st['action']}). You click; the guide only shows.{why}",
+                 bg="#111827", fg="white", font=("TkDefaultFont", 12),
+                 justify="left", padx=10, pady=6).pack(side="left")
+        def help_pressed():
+            write_json("guide-progress.json",
+                       {"id": gid, "index": idx[0], "total": len(steps),
+                        "status": "help_requested", "step": st})
+        def do_step():
+            # Owner pressed "Do this step": guide/control switch. Orange AUTO.
+            # Dangerous/irreversible steps are never pressed by the guide.
+            if st.get("dangerous"):
+                return
+            cx, cy = st["x"] + st["w"] // 2, st["y"] + st["h"] // 2
+            try:
+                if IS_MAC:
+                    cliclick(f"c:{cx},{cy}")
+                else:
+                    xdotool("mousemove", str(cx), str(cy), "click", "1")
+            except Exception:
+                return
+            root.after(400, advance)
+        tk.Button(card, text="Help", command=help_pressed).pack(side="left", padx=4, pady=4)
+        do_btn = tk.Button(card, text="🔒 Do this step" if st.get("dangerous") else "Do this step",
+                           command=do_step,
+                           state="disabled" if st.get("dangerous") else "normal")
+        do_btn.pack(side="left", padx=4, pady=4)
+        tk.Button(card, text="Next", command=advance).pack(side="left", padx=4, pady=4)
+        tk.Button(card, text="Close", command=lambda: finish("closed")).pack(side="left", padx=4, pady=4)
+        card.update_idletasks()
+        cw, ch = card.winfo_reqwidth(), card.winfo_reqheight()
+        card.wm_geometry(f"{(root.winfo_screenwidth()-cw)//2:+d}"
+                         f"{root.winfo_screenheight()-ch-24:+d}")
+        card.bind("<Control-Shift-space>", lambda e: advance())
+        card.bind("<Escape>", lambda e: finish("closed"))
+        wins.append(card)
+        # ghost cursor glides to the box centre (shows, never clicks)
+        ghost = tk.Toplevel(root)
+        ghost.overrideredirect(True)
+        ghost.attributes("-topmost", True)
+        tk.Label(ghost, text="➤", fg=ORANGE, font=("TkDefaultFont", 22, "bold")).pack()
+        wins.append(ghost)
+        cx, cy = x + w // 2, y + h // 2
+        start = ghost_from[0] or (cx - 160, cy + 120)
+        ghost_from[0] = (cx, cy)
+        frames = 24
+        def glide(i=0):
+            if ghost not in wins:
+                return
+            gx = int(start[0] + (cx - start[0]) * i / frames)
+            gy = int(start[1] + (cy - start[1]) * i / frames)
+            try:
+                ghost.wm_geometry(f"{gx:+d}{gy:+d}")
+            except Exception:
+                return
+            if i < frames:
+                root.after(16, glide, i + 1)
+        glide()
+        progress("showing")
+
+    def poll():
+        cmd = read_json("guide-command.json", {})
+        if cmd.get("id") == gid and int(cmd.get("seq") or 0) > seq[0]:
+            seq[0] = int(cmd["seq"])
+            if cmd.get("action") == "next":
+                advance()
+                if idx[0] >= len(steps):
+                    return
+            elif cmd.get("action") == "close":
+                finish("closed")
+                return
+        root.after(200, poll)
+
+    # Optional click-in-box detection if pynput happens to be installed.
+    try:
+        from pynput import mouse as _mouse
+        def on_click(px, py, button, pressed):
+            if not pressed or idx[0] >= len(steps):
+                return
+            st = steps[idx[0]]
+            if st["x"] <= px <= st["x"] + st["w"] and st["y"] <= py <= st["y"] + st["h"]:
+                root.after(0, advance)
+        _mouse.Listener(on_click=on_click, daemon=True).start()
+    except Exception:
+        pass
+    draw()
+    poll()
+    root.mainloop()
+
+
+ORANGE = "#f97316"
+def ensure_control_overlay(agent):
+    """Orange frame + orange AI cursor while an agent is approved/controlling.
+    Disappears on revoke/expiry (overlay polls control.json)."""
+    if os.environ.get("CUA_GUIDE_HEADLESS") == "1":
+        write_json("control.json", {"agentName": agent["name"], "headless": True})
+        return
+    write_json("control.json", {"agentName": agent["name"],
+                                "approvedUntil": agent.get("approvedUntil"),
+                                "forever": agent.get("approvalMode") == "forever"})
+    pid_file = HOME / "control-overlay.pid"
+    try:
+        pid = int(pid_file.read_text().strip())
+        os.kill(pid, 0)
+        return
+    except Exception:
+        pass
+    try:
+        import tkinter  # noqa: F401
+    except Exception:
+        return
+    if not IS_MAC and not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+        return
+    log = open(HOME / "control-overlay.log", "ab")
+    proc = subprocess.Popen([sys.executable, str(Path(__file__).resolve()),
+                             "control-overlay"],
+                            stdout=log, stderr=log, stdin=subprocess.DEVNULL,
+                            start_new_session=True)
+    pid_file.write_text(str(proc.pid))
+
+def stop_control_overlay():
+    try:
+        (HOME / "control.json").unlink()
+    except Exception:
+        pass
+
+def run_control_overlay():
+    """Orange border around the screen + orange AI cursor ring following the
+    pointer + agent pill, while approved. Click-through strips only."""
+    import tkinter as tk
+    root = tk.Tk()
+    root.withdraw()
+    sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+    t = 5
+    for (x, y, w, h) in [(0, 0, sw, t), (0, sh - t, sw, t),
+                         (0, 0, t, sh), (sw - t, 0, t, sh)]:
+        win = tk.Toplevel(root)
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        win.configure(bg=ORANGE)
+        win.wm_geometry(f"{w}x{h}{x:+d}{y:+d}")
+    pill = tk.Toplevel(root)
+    pill.overrideredirect(True)
+    pill.attributes("-topmost", True)
+    ctl = read_json("control.json", {})
+    tk.Label(pill, text=f"● AI controlling: {ctl.get('agentName','agent')}",
+             bg=ORANGE, fg="white", font=("TkDefaultFont", 11, "bold"),
+             padx=8, pady=2).pack()
+    pill.update_idletasks()
+    pill.wm_geometry(f"{(sw-pill.winfo_reqwidth())//2:+d}{8:+d}")
+    cursor = tk.Toplevel(root)
+    cursor.overrideredirect(True)
+    cursor.attributes("-topmost", True)
+    tk.Label(cursor, text="➤", fg=ORANGE,
+             font=("TkDefaultFont", 20, "bold")).pack()
+    def tick():
+        ctl = read_json("control.json", {})
+        if not ctl:
+            root.destroy()
+            return
+        until = parse_iso(ctl.get("approvedUntil"))
+        if until and not ctl.get("forever") and until <= now():
+            root.destroy()
+            return
+        try:
+            px, py = root.winfo_pointerxy()
+            cursor.wm_geometry(f"{px+14:+d}{py+14:+d}")
+        except Exception:
+            pass
+        root.after(50, tick)
+    tick()
+    root.mainloop()
+
 # ---------- tools ----------
 FREE = {"session_status", "session_request", "session_approve_chat", "session_revoke"}
 INPUT_TOOLS = {"mouse_move", "click", "drag", "scroll", "type_text",
@@ -423,6 +786,8 @@ def call_tool(name, a, agent):
     a = a or {}
     if name not in FREE and not approved(agent):
         raise RuntimeError("LOCKED: owner approval required for this agent (session_request dialog showing agent name+purpose, default No)")
+    if name not in FREE:
+        ensure_control_overlay(agent)
     if name in INPUT_TOOLS:
         ctl = controller_id()
         if not ctl:
@@ -472,8 +837,17 @@ def call_tool(name, a, agent):
         return {"approved": True, "forever": bool(a.get("forever"))}
     if name == "session_revoke":
         revoke(agent["id"])
+        stop_control_overlay()
         audit(name, "", agent)
         return {"approved": False}
+    if name == "guide_show":
+        return guide_show(a, agent)
+    if name == "guide_next":
+        return guide_command("next", agent)
+    if name == "guide_close":
+        return guide_command("close", agent)
+    if name == "guide_status":
+        return guide_status()
     if name == "screen_info":
         w, h = screen_size()
         return {"x": 0, "y": 0, "width": w, "height": h,
@@ -599,7 +973,7 @@ def call_tool(name, a, agent):
         results = []
         for act in a["actions"]:
             if act.get("tool") in ("batch_actions", "session_approve_chat",
-                                   "session_request", "admin_request",
+                                   "session_request", "guide_show", "admin_request",
                                    "admin_approve_chat", "admin_run"):
                 raise RuntimeError("nested/session/admin tool not allowed in batch")
             results.append(call_tool(act["tool"], act.get("arguments") or {}, agent))
@@ -713,6 +1087,14 @@ def tool_defs():
         t("session_approve_chat", "Owner approved in chat; duration_minutes 30/120/480 or forever=true", {"duration_minutes": I, "forever": B}),
         t("session_revoke", "Lock immediately"),
         t("screen_info", "Screen size"),
+        t("guide_show", "On-screen guide: AI points, owner clicks. steps=[{x,y,w,h,label,action click|copy|paste|drag|type|look}]; colored box+label+ghost cursor+step card, one step at a time; guide never clicks unless owner presses Do this step (dangerous steps locked). Orange frame+AI cursor while guiding/controlling. Requires approval like screenshot.",
+          {"title": S, "steps": {"type": "array", "items": {"type": "object",
+              "properties": {"x": I, "y": I, "w": I, "h": I, "label": S, "action": S,
+                             "why": S, "dangerous": B, "until_key": S},
+              "required": ["x", "y", "w", "h"]}}}, ["steps"]),
+        t("guide_next", "Advance the guide to the next step"),
+        t("guide_close", "Close the guide overlay"),
+        t("guide_status", "Guide progress (index/total/status)"),
         t("screenshot", "JPEG screenshot full/region", {"x": I, "y": I, "w": I, "h": I}),
         t("window_screenshot", "Screenshot one window by hwnd (Linux/X11)", {"hwnd": I}, ["hwnd"]),
         t("cursor_pos", "Cursor position (Linux/X11)"),
@@ -865,6 +1247,12 @@ def find_agent(key):
     return None
 
 def main(argv):
+    if argv[:1] == ["guide-overlay"]:
+        run_guide_overlay()
+        return
+    if argv[:1] == ["control-overlay"]:
+        run_control_overlay()
+        return
     HOME.mkdir(parents=True, exist_ok=True)
     if argv and argv[0] == "pair-code":
         print(make_pairing_code())

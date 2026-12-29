@@ -6,13 +6,13 @@
 
 **Standby computer-use MCP for Windows, Linux and macOS** — an AI agent can connect any time, but sees and controls nothing until you approve on your screen (Windows notification + tray icon with sound; click to review, default **No**) or in chat. The approval popup shows the agent name and purpose, and you choose the duration: 30 minutes, 2 hours, 8 hours, or forever. Full non-admin access after approval; administrator rights are per-target, one-time, and still go through UAC.
 
-Current version: **v0.2.0** (beta). This is an AI-assisted project; Windows and macOS on-device testing is still pending (Linux protocol-tested in CI), so treat the first approved session as a test. **No admin needed to install on any platform** (see Install). The Windows GUI follows your display language (English / Chinese) and uses a black-and-white theme.
+Current version: **v0.2.1** (beta). This is an AI-assisted project; Windows and macOS on-device testing is still pending (Linux protocol-tested in CI), so treat the first approved session as a test. **No admin needed to install on any platform** (see Install). The Windows GUI follows your display language (English / Chinese) and uses a black-and-white theme.
 
 [![CI](https://github.com/lkfsul36-coder/standby-cua/actions/workflows/ci.yml/badge.svg)](https://github.com/lkfsul36-coder/standby-cua/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-0078D6.svg)](#install)
 [![No admin](https://img.shields.io/badge/install-no%20admin%20needed-green.svg)](#install)
-[![MCP](https://img.shields.io/badge/protocol-MCP%20over%20HTTP-black.svg)](#tools-36)
+[![MCP](https://img.shields.io/badge/protocol-MCP%20over%20HTTP-black.svg)](#tools-40)
 
 ## Why standby-cua?
 
@@ -26,6 +26,7 @@ runs until you approve. Highlights:
 - **Owner approval per session:** popup/dialog (default No) or chat, 30m/2h/8h/forever
 - **Install:** no admin needed on any platform; PowerShell 5.1 native on Windows, Python 3 stdlib on Linux/macOS
 - **Protocol:** MCP over HTTP, any MCP agent, outbound tunnel friendly (no public IP)
+- **Guide mode:** AI points, you click — orange frame + orange AI cursor, step card with why/Help/Do-this-step, same session as full control
 
 ## Quickstart
 
@@ -82,6 +83,30 @@ Status GUI: run `open-gui.bat` (or left-click the tray icon) — a clean WARP-st
 
 <!-- After capture: ![Status GUI](docs/screenshots/gui-status.png) -->
 
+
+## Guide mode: AI points, you click
+
+Not every task should be done *for* you. With `guide_show`, your agent
+(remote, over your tunnel — it does not need to be on this PC) draws a
+step-by-step guide on your screen: an **orange frame** around the screen
+and an **orange AI cursor** (distinct from your own cursor), a coloured
+ring/box around each target with a label, and a step card showing the
+step, *why* it is the right one, and **Help / Do this step / Next /
+Close**. You click yourself; a step completes when you click inside the
+box, press Next, or press Ctrl+Shift+Space. Stuck? **Help** flags the
+agent (`guide_status` → `help_requested`) so it can explain or re-guide.
+Want it done for you instead? **Do this step** switches from guide to
+control for that one step (orange AUTO); dangerous/irreversible steps
+are locked and always yours to press. Guide and control live in the
+same approved session — "guide me" vs "do it for me" is one switch, not
+two tools. Guide mode is approval-gated like screenshot, works on
+Windows, Linux and macOS, respects the multi-agent queue, and is
+written to the audit log.
+
+The same orange frame + orange AI cursor also show whenever an agent is
+approved and controlling, so you can always see at a glance that the AI
+is in; they disappear the moment you lock/revoke or approval expires.
+
 ## Use it from your agent
 
 Muse, Claude Code, Cursor, Windsurf, Cline, Roo Code, Codex, Gemini CLI,
@@ -102,7 +127,7 @@ Other projects show the demand for tunnel-reachable MCP/computer-use: reaching y
 - **Standby autostart:** logon + watchdog, **locked by default**
 - **Owner popup per session:** default **No**, agent name + purpose, 30m/2h/8h/forever, tray revoke
 - **Admin rights:** per-target one-time grant, still through UAC
-- **Tools:** 36 (screen/input/UIA/shell/files/process/admin)
+- **Tools:** 40 (screen/input/UIA/shell/files/process/admin)
 - **Audit:** local text log with rotation, 30-day retention
 
 ## Architecture
@@ -145,7 +170,7 @@ Real captures will be added after first on-device install + approval — no mock
 
 ## Install
 
-Current version: **v0.2.0** (beta; AI-assisted; Windows/macOS on-device
+Current version: **v0.2.1** (beta; AI-assisted; Windows/macOS on-device
 test pending, Linux protocol-tested). **No admin needed to install on
 any platform** — every installer is per-user.
 
@@ -223,7 +248,7 @@ Writes/deletes under `Windows\` and `Program Files\` are blocked in the file too
 
 ## 中文說明
 
-**standby-cua**（v0.2.0，beta，AI 輔助開發，Windows/macOS 實機測試待完成，Linux 已通過 protocol 測試）：Windows／Linux／macOS 待命式 computer-use MCP。**三個平台安裝都不需要管理員權限**（Windows EXE/MSI 都是 per-user 裝到 `%LOCALAPPDATA%`；Linux `./install-linux.sh`、macOS `./install-macos.sh` 都是 per-user＋用戶級 autostart）。Agent 隨時可連，但未經你批准（電腦 popup 預設 No，或聊天批准）看不到也控不了任何東西；popup 顯示 agent 名稱和用途，批准時長可選 30 分鐘／2 小時／8 小時／永久，之後可在設定更改或撤銷。Windows 原生 PowerShell 5.1；Linux/macOS 用 Python 3 標準庫（`cua-server.py`，免 pip 套件），預設只綁 `127.0.0.1:18766`，請放在你自己的 tunnel + Access 後面（例如 `cua.example.com`），**不要直接暴露上網**。GUI 跟隨 Windows 顯示語言（英文／中文），黑白主題。
+**standby-cua**（v0.2.1，beta，AI 輔助開發，Windows/macOS 實機測試待完成，Linux 已通過 protocol 測試）：Windows／Linux／macOS 待命式 computer-use MCP。**三個平台安裝都不需要管理員權限**（Windows EXE/MSI 都是 per-user 裝到 `%LOCALAPPDATA%`；Linux `./install-linux.sh`、macOS `./install-macos.sh` 都是 per-user＋用戶級 autostart）。Agent 隨時可連，但未經你批准（電腦 popup 預設 No，或聊天批准）看不到也控不了任何東西；popup 顯示 agent 名稱和用途，批准時長可選 30 分鐘／2 小時／8 小時／永久，之後可在設定更改或撤銷。Windows 原生 PowerShell 5.1；Linux/macOS 用 Python 3 標準庫（`cua-server.py`，免 pip 套件），預設只綁 `127.0.0.1:18766`，請放在你自己的 tunnel + Access 後面（例如 `cua.example.com`），**不要直接暴露上網**。GUI 跟隨 Windows 顯示語言（英文／中文），黑白主題。
 
 - 安裝：EXE／MSI 安裝程式沒有 token 欄位，不填也能安裝成功（未簽名，SmartScreen 可能警告；運行前先核對 Release 頁公布的 SHA256）。安裝後打開 GUI，第一次執行精靈設定自動啟動、隧道（Quick Tunnel 試用或 Named Tunnel，見 [docs/TUNNEL-TUTORIAL.md](docs/TUNNEL-TUTORIAL.md)）和 agent 配對。
 - 配對：在 GUI 選 **Add agent** 得到 6 位數一次性配對碼（10 分鐘過期，錯 5 次失效），agent 以 `POST /pair` 換取自己的永久 per-agent token，之後以 `X-CUA-Token` 標頭連接。配對只是識別身份，不會解鎖。

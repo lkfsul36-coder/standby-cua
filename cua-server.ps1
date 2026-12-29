@@ -8,7 +8,7 @@
 # consumes it and Start-Process -Verb RunAs (UAC still the owner). No standing admin.
 # Passwords: the owner types themselves. No Esc kill; chat stop -> session_revoke.
 $ErrorActionPreference = 'Stop'
-$Version = '0.2.0'
+$Version = '0.2.1'
 # Generic config 
 # Pairing mode (default): no token at install. GUI 'Add agent' shows a 6-digit
 # one-time code (10 min, 5 wrong attempts); agent POSTs /pair and receives its
@@ -231,11 +231,79 @@ function Get-Windows {
   [void][PfWin]::EnumWindows($cb,[IntPtr]::Zero)
   return $list
 }
+
+# Guide mode + orange AI-control indicator (overlay-cua.ps1).
+$guideFile = Join-Path $PSScriptRoot 'guide.json'
+$guideProgressFile = Join-Path $PSScriptRoot 'guide-progress.json'
+$guideCommandFile = Join-Path $PSScriptRoot 'guide-command.json'
+$controlFile = Join-Path $PSScriptRoot 'control.json'
+$controlPidFile = Join-Path $PSScriptRoot 'control-overlay.pid'
+function Start-Overlay([string]$mode) {
+  $proc = Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $PSScriptRoot 'overlay-cua.ps1'),'-Mode',$mode -PassThru -WindowStyle Hidden
+  return $proc
+}
+function Ensure-ControlOverlay($agent) {
+  # Orange frame + orange AI cursor while approved/controlling.
+  $until = $null; $forever = $false
+  if ($agent) { $until = $agent.approvedUntil; $forever = ($agent.approvalMode -eq 'forever') }
+  Write-JsonFile $controlFile @{ agentName=$(if($agent){$agent.name}else{'agent'}); approvedUntil=$until; forever=$forever }
+  if (Test-Path $controlPidFile) {
+    $oldPid = 0
+    if ([int]::TryParse((Get-Content $controlPidFile -Raw).Trim(), [ref]$oldPid)) {
+      if (Get-Process -Id $oldPid -ErrorAction SilentlyContinue) { return }
+    }
+  }
+  $proc = Start-Overlay 'control'
+  Set-Content $controlPidFile $proc.Id -Encoding ascii
+}
+function Stop-ControlOverlay {
+  Remove-Item $controlFile -Force -ErrorAction SilentlyContinue
+}
+function Invoke-GuideShow($a,$agent) {
+  $steps = @($a.steps)
+  if ($steps.Count -lt 1 -or $steps.Count -gt 50) { throw 'steps must be 1-50' }
+  $clean = @()
+  foreach ($st in $steps) {
+    if ($null -eq $st.x -or $null -eq $st.y -or $null -eq $st.w -or $null -eq $st.h) { throw 'each step needs x,y,w,h' }
+    if ([int]$st.w -le 0 -or [int]$st.h -le 0) { throw 'step w/h must be positive' }
+    $action = if ($st.action) { ([string]$st.action).ToLower() } else { 'click' }
+    if ($action -notin @('click','copy','paste','drag','type','look')) { throw 'action must be click|copy|paste|drag|type|look' }
+    $label = if ($st.label) { [string]$st.label } elseif ($st.title) { [string]$st.title } else { $action }
+    if ($label.Length -gt 120) { $label = $label.Substring(0,120) }
+    $clean += @{ x=[int]$st.x; y=[int]$st.y; w=[int]$st.w; h=[int]$st.h; label=$label;
+      action=$action; why=$(if($st.why){[string]$st.why}else{''});
+      dangerous=[bool]$st.dangerous; until_key=$(if($st.until_key){[string]$st.until_key}else{''}) }
+  }
+  $gid = [guid]::NewGuid().ToString('N').Substring(0,12)
+  $title = if ($a.title) { [string]$a.title } else { 'Guide' }
+  Write-JsonFile $guideFile @{ id=$gid; agentId=$agent.id; agentName=$agent.name; title=$title; steps=$clean; created=(Get-Date).ToUniversalTime().ToString('o') }
+  Write-JsonFile $guideCommandFile @{ id=$gid; seq=0; action='show' }
+  Remove-Item $guideProgressFile -Force -ErrorAction SilentlyContinue
+  [void](Start-Overlay 'guide')
+  Audit 'guide_show' ("$($clean.Count) steps")
+  return @{ ok=$true; guide_id=$gid; index=0; total=$clean.Count;
+    note='orange frame+AI cursor; guide only shows, owner clicks (box click, Next, Ctrl+Shift+Space) or presses Do this step; poll guide_status (Help shows as help_requested)' }
+}
+function Invoke-GuideCommand([string]$action,$agent) {
+  $guide = Read-JsonFile $guideFile $null
+  if (-not $guide) { throw 'no active guide' }
+  $prog = Read-JsonFile $guideProgressFile $null
+  if ($prog -and $prog.id -eq $guide.id -and $prog.status -in @('done','closed')) {
+    return @{ ok=$true; status=$prog.status; index=$prog.index; total=@($guide.steps).Count }
+  }
+  $cmd = Read-JsonFile $guideCommandFile $null
+  $seq = 1
+  if ($cmd -and $cmd.id -eq $guide.id) { $seq = [int]$cmd.seq + 1 }
+  Write-JsonFile $guideCommandFile @{ id=$guide.id; seq=$seq; action=$action }
+  Audit "guide_$action" ''
+  return @{ ok=$true; sent=$action; note='overlay applies it; poll guide_status' }
+}
 function Invoke-Tool($name,$a,$agent) {
   if (-not $agent) { $agent=$script:currentAgent }
   $free = @('session_status','session_request','session_approve_chat','session_revoke')
   $approved = Test-AgentApproved $agent
   if ($name -notin $free -and -not $approved) { throw 'LOCKED: owner approval required for this agent (session_request popup showing agent name+purpose, default No)' }
+  if ($name -notin $free) { Ensure-ControlOverlay $agent }
   # One agent controls the desktop (FIFO queue, user may queue-jump in GUI).
   # Waiting approved agents: read-only screenshot/window/file/process + shell.
   $inputTools = @('mouse_move','click','drag','scroll','type_text','key_press','hotkey','window_focus','uia_invoke','open_app','clipboard_set')
@@ -281,9 +349,20 @@ function Invoke-Tool($name,$a,$agent) {
       $agents=@(Get-Agents)
       foreach($ag in $agents) { if ($ag.id -eq $agent.id) { $ag | Add-Member -NotePropertyName approvalMode -NotePropertyValue 'none' -Force; $ag | Add-Member -NotePropertyName approvedUntil -NotePropertyValue $null -Force } }
       Save-Agents $agents
+      Stop-ControlOverlay
       Save-Queue @(Get-Queue | Where-Object { $_.agentId -ne $agent.id })
       if ($agent.id -eq 'legacy') { Remove-Item $approveFile -Force -ErrorAction SilentlyContinue }
       Audit $name ''; return @{ approved=$false } }
+    'guide_show' { return Invoke-GuideShow $a $agent }
+    'guide_next' { return Invoke-GuideCommand 'next' $agent }
+    'guide_close' { return Invoke-GuideCommand 'close' $agent }
+    'guide_status' {
+      $guide = Read-JsonFile $guideFile $null
+      if (-not $guide) { return @{ active=$false } }
+      $prog = Read-JsonFile $guideProgressFile $null
+      return @{ active=($prog -and $prog.status -eq 'showing'); guide_id=$guide.id;
+        agent=$guide.agentName; index=$(if($prog){$prog.index}else{0});
+        total=@($guide.steps).Count; status=$(if($prog){$prog.status}else{'unknown'}) } }
     'screen_info' { $s=Get-Screen; return @{ x=$s.X;y=$s.Y;width=$s.Width;height=$s.Height;
       monitors=@([System.Windows.Forms.Screen]::AllScreens | ForEach-Object { @{x=$_.Bounds.X;y=$_.Bounds.Y;width=$_.Bounds.Width;height=$_.Bounds.Height;primary=$_.Primary} }) } }
     'cursor_pos' { $p=New-Object PfWin+POINT; [void][PfWin]::GetCursorPos([ref]$p); return @{x=$p.X;y=$p.Y} }
@@ -350,7 +429,7 @@ function Invoke-Tool($name,$a,$agent) {
       Audit $name $p; Start-Process $p; return @{ok=$true} }
     'batch_actions' { $acts=@($a.actions); if ($acts.Count -lt 1 -or $acts.Count -gt 50) { throw 'actions 1-50' }
       $results=@(); foreach($act in $acts){
-        if ([string]$act.tool -in @('batch_actions','session_approve_chat','session_request','admin_request','admin_approve_chat','admin_run')) { throw 'nested/session/admin tool not allowed in batch' }
+        if ([string]$act.tool -in @('batch_actions','session_approve_chat','session_request','guide_show','admin_request','admin_approve_chat','admin_run')) { throw 'nested/session/admin tool not allowed in batch' }
         $results += @{ tool=[string]$act.tool; result=(Invoke-Tool ([string]$act.tool) $act.arguments $agent) } }
       return @{ results=$results } }
     'wait_for_text' { $timeout=if($a.timeout_ms){[int]$a.timeout_ms}else{10000}
@@ -498,6 +577,10 @@ $Tools = @(
   @{name='session_request';description='Popup on owner PC showing agent name+purpose, duration 30m/2h/8h/forever, default No';inputSchema=@{type='object';properties=@{purpose=@{type='string'}}}}
   @{name='session_approve_chat';description='Owner approved in chat; duration_minutes 30/120/480 or forever=true';inputSchema=@{type='object';properties=@{duration_minutes=@{type='integer'};forever=@{type='boolean'}}}}
   @{name='session_revoke';description='Lock immediately';inputSchema=@{type='object';properties=@{}}}
+  @{name='guide_show';description='On-screen guide (remote, approval-gated): AI points, owner clicks. title + steps=[{x,y,w,h,label,action click|copy|paste|drag|type|look,why,dangerous,until_key}]; orange frame+orange AI cursor, ring/box+label, step card with Help/Do this step/Next/Close; step auto-completes on owner click in box; dangerous steps locked. Requires approval like screenshot';inputSchema=@{type='object';properties=@{title=@{type='string'};steps=@{type='array';items=@{type='object';properties=@{x=@{type='integer'};y=@{type='integer'};w=@{type='integer'};h=@{type='integer'};label=@{type='string'};action=@{type='string'};why=@{type='string'};dangerous=@{type='boolean'};until_key=@{type='string'}};required=@('x','y','w','h')}}};required=@('steps')}}
+  @{name='guide_next';description='Advance guide to next step';inputSchema=@{type='object';properties=@{}}}
+  @{name='guide_close';description='Close guide overlay';inputSchema=@{type='object';properties=@{}}}
+  @{name='guide_status';description='Guide progress index/total/status (help_requested when owner presses Help)';inputSchema=@{type='object';properties=@{}}}
   @{name='screen_info';description='Virtual screen + monitors';inputSchema=@{type='object';properties=@{}}}
   @{name='screenshot';description='JPEG screenshot full/region; scale, quality(default70), max_width(default1280); action tools accept return_screenshot(default true) and coord_space norm1000|pixel';inputSchema=@{type='object';properties=@{x=@{type='integer'};y=@{type='integer'};w=@{type='integer'};h=@{type='integer'};scale=@{type='number'}}}}
   @{name='window_screenshot';description='Screenshot one window by hwnd';inputSchema=@{type='object';properties=@{hwnd=@{type='integer'};scale=@{type='number'}};required=@('hwnd')}}

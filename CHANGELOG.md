@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.1
+
+- Guide mode (`guide_show`/`guide_next`/`guide_close`/`guide_status`):
+  remote, approval-gated on-screen guide — orange frame around the
+  screen, orange AI (ghost) cursor, coloured target ring/box + label,
+  step card with title/step/why and Help / Do this step / Next / Close.
+  Owner clicks themselves; step auto-completes on click in the box,
+  Next, or Ctrl+Shift+Space; Help flags the agent; Do this step is the
+  guide/control switch for one step, dangerous steps locked. Windows
+  WinForms click-through overlay; Linux/macOS tkinter overlay.
+- Orange AI-control indicator: orange screen frame + orange AI cursor +
+  agent pill while an agent is approved/controlling; disappears on
+  lock/revoke/expiry.
+- Tools: 36 → 40.
+
+
 ## 0.2.0
 - Linux and macOS support: `cua-server.py` (Python 3 standard library only) speaks the same protocol as Windows (pairing, locked-by-default approval dialog/chat/CLI, queue, audit, shell/files/processes/clipboard, screenshot, input where helpers exist; UIA and per-target admin return clear unsupported errors). `install-linux.sh` (systemd user service) and `install-macos.sh` (LaunchAgent) install per-user with no sudo. Linux protocol test in CI (`tests/test_protocol.py`); macOS not yet tested on a real Mac.
 - No admin needed to install on any platform, verified in the installers: NSIS `RequestExecutionLevel user` + `%LOCALAPPDATA%`, WiX MSI `Scope="perUser"` + LocalAppDataFolder, Linux/macOS per-user scripts.

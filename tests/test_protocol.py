@@ -27,7 +27,7 @@ def call(token, name, args=None):
 
 def main():
     home = tempfile.mkdtemp(prefix="standby-cua-test-")
-    env = {**os.environ, "CUA_HOME": home, "CUA_PORT": str(PORT)}
+    env = {**os.environ, "CUA_HOME": home, "CUA_PORT": str(PORT), "CUA_GUIDE_HEADLESS": "1"}
     code = subprocess.run([sys.executable, str(ROOT / "cua-server.py"), "pair-code"],
                           env=env, capture_output=True, text=True, check=True).stdout.strip()
     assert len(code) == 6 and code.isdigit(), code
@@ -54,10 +54,14 @@ def main():
         # locked: shell refused before approval
         _, err = call(token, "shell_run", {"command": "echo hi"})
         assert err and "LOCKED" in err, err
+        # locked: guide also refused (approval like screenshot)
+        _, err = call(token, "guide_show", {"steps": [
+            {"x": 0, "y": 0, "w": 10, "h": 10, "label": "x"}]})
+        assert err and "LOCKED" in err, err
         status, tools = post("/mcp", {"jsonrpc": "2.0", "id": 2,
                                       "method": "tools/list"}, token)
         names = [t["name"] for t in tools["result"]["tools"]]
-        assert "shell_run" in names and "screenshot" in names, names
+        assert "shell_run" in names and "screenshot" in names and "guide_show" in names, names
         out, err = call(token, "session_approve_chat", {"duration_minutes": 30})
         assert out["approved"] is True, (out, err)
         out, err = call(token, "shell_run", {"command": "echo standby-ok"})
@@ -69,11 +73,27 @@ def main():
         assert out["ok"], (out, err)
         out, err = call(token, "file_read", {"path": target})
         assert out["content"] == "hello", (out, err)
+        # guide mode (headless overlay): show/next/status/close + validation
+        out, err = call(token, "guide_show", {"title": "Demo", "steps": [
+            {"x": 10, "y": 10, "w": 100, "h": 40, "label": "Click Save",
+             "action": "click", "why": "saves the file"},
+            {"x": 200, "y": 10, "w": 80, "h": 40, "label": "Delete",
+             "action": "click", "dangerous": True}]})
+        assert out["ok"] and out["total"] == 2, (out, err)
+        out, err = call(token, "guide_status")
+        assert out["active"] and out["index"] == 0, (out, err)
+        out, err = call(token, "guide_next")
+        assert out["index"] == 1 and out["status"] == "showing", (out, err)
+        out, err = call(token, "guide_next")
+        assert out["status"] == "done", (out, err)
+        _, err = call(token, "guide_show", {"steps": [
+            {"x": 0, "y": 0, "w": 0, "h": 10, "label": "bad"}]})
+        assert err and "w/h" in err, err
         out, err = call(token, "session_revoke")
         assert out["approved"] is False, (out, err)
         _, err = call(token, "shell_run", {"command": "echo hi"})
         assert err and "LOCKED" in err, err
-        print("PASS: pairing, locked gate, approval, shell, files, revoke")
+        print("PASS: pairing, locked gate, approval, shell, files, guide, revoke")
     finally:
         srv.terminate()
         srv.wait(timeout=5)
