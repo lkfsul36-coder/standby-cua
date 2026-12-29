@@ -96,24 +96,17 @@ snippets and a copy-paste approval-rules prompt:
 
 Most people can't port-forward: CGNAT, dorm/school networks, no inbound IP. standby-cua is designed for an **outbound-only Cloudflare Tunnel** — your PC dials out, nothing listens on the internet, and Cloudflare Access decides who reaches the MCP endpoint (you + your agent's service token). No inbound ports, no public IP, no router config.
 
-Similar projects prove the demand for tunnel-reachable MCP/computer-use. Checked 2026-12-28 (stars that day in brackets):
+Other projects show the demand for tunnel-reachable MCP/computer-use: reaching your own machine from anywhere, with no inbound ports, is a real need. standby-cua brings that reachability to the whole Windows desktop, with an approval gate:
 
-| | **standby-cua** | [computer-use-mini](https://github.com/joenayer/computer-use-mini) (8★) | [PortaMCP](https://github.com/TNLegend/PortaMCP) (4★) | [starmux](https://github.com/cookyecat/starmux) (4★) | [ChatToComputerMCP](https://github.com/jingzhao-l/ChatToComputerMCP) (0★) |
-|---|---|---|---|---|---|
-| Focus | Approval-gated standby desktop | Signed-in Chrome + desktop, one Rust binary | Scoped desktop Control Center | All-in-one MCP gateway + host tools | Cloud-chat → local workspace bridge |
-| Platforms | Windows | Win/Linux/macOS | Windows/Linux | Linux/Jetson/macOS/Windows | macOS/Windows |
-| Install | EXE/MSI or zero-install PowerShell 5.1 | Single ~8 MB binary, many package managers | Portable exe / Python stack | Node 22+ (`npx starmux`) | Node 24+ plus Xcode CLT or .NET 8 SDK |
-| Tunnel | ✅ one-click Quick Tunnel + named tunnel/Access guide | ✅ built-in Quick Tunnel | Bring your own HTTPS/tunnel | Bring your own tunnel/proxy | OpenAI Secure MCP Tunnel / Cloudflare |
-| Auth | Per-agent pairing token + Access + **per-session owner approval** | Capability URL, per-agent tool gates | OAuth/Bearer, scoped fs, emergency deny | Bearer/OAuth, read-only default mode | Tunnel credentials, approved workspaces |
-| Standby autostart | ✅ logon + watchdog, **locked by default** | Launch Control Center | Launch Control Center | Daemon (`starmux up`) | Launch per use |
-| Owner popup per session | ✅ default **No**, name + purpose, 30m/2h/8h/forever, tray revoke | Take-control pill during tasks | ❌ (presets/scopes instead) | ❌ (mode switch instead) | ❌ (workspace approval instead) |
-| Admin rights | ✅ per-target one-time grant + UAC | OS-level | Preset-scoped | Mode-scoped | Opt-in terminal |
-| Tools | 36 (screen/input/UIA/shell/files/process/admin) | 21 (browser/desktop/PTY/FS) | ~75 (files/shell/UI/browser/Git) | 25+ host tools + gateway | Files/Git/terminal, concurrent jobs |
-| Audit | ✅ local log, rotation | ✅ audit.jsonl | ✅ optional local audit | ✅ activity logs | Receipts |
-
-And the demand proof at scale: [obsidian-web-mcp](https://github.com/jimprosser/obsidian-web-mcp) (198★) — not computer-use, but a tunnel+OAuth MCP server people actually star, because "reach my machine from anywhere, no inbound ports" is a real need. standby-cua brings that reachability to the whole Windows desktop, with an approval gate none of the above have.
-
-*Honest comparison: feature-level, from public READMEs/listings on 2026-12-28; star counts move. The others are better if you need macOS/Linux, signed-in Chrome automation, an MCP gateway, or OAuth today. Corrections welcome via issue/PR.*
+- **Focus:** approval-gated standby desktop (Windows)
+- **Install:** EXE/MSI, or zero-install PowerShell 5.1
+- **Tunnel:** one-click Quick Tunnel, plus a named tunnel + Cloudflare Access guide
+- **Auth:** per-agent pairing token + Access + **per-session owner approval**
+- **Standby autostart:** logon + watchdog, **locked by default**
+- **Owner popup per session:** default **No**, agent name + purpose, 30m/2h/8h/forever, tray revoke
+- **Admin rights:** per-target one-time grant, still through UAC
+- **Tools:** 36 (screen/input/UIA/shell/files/process/admin)
+- **Audit:** local text log with rotation, 30-day retention
 
 ## Architecture
 

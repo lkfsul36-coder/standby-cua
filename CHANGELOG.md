@@ -22,7 +22,7 @@
 - Approval via Windows notification + tray icon + sound (session and admin): click to review, default No preserved (ignore/timeout = No), tray menu opens status GUI or dismisses.
 - Status GUI (`gui-cua.ps1` / `open-gui.bat`): WARP-style card, big Offline/Locked/Approved status, tunnel mode, approval countdown, request/revoke/log/tunnel buttons, light/dark. Tray left-click opens it.
 - Tray icon (`tray-cua.ps1`): offline/locked/approved status, one-click revoke, audit log shortcut.
-- README: named-competitor comparison table, FAQ/troubleshooting; demo storyboard and launch drafts in `docs/`.
+- README: feature overview, FAQ/troubleshooting; demo storyboard and launch drafts in `docs/`.
 
 ## 1.1.0
 - Full non-admin access: shell_run, file_list/read/write/delete, process_list/kill.
