@@ -306,7 +306,7 @@ function New-PairingCode {
 function Show-Pairing {
   $code = New-PairingCode
   $f = New-Object System.Windows.Forms.Form
-  Init-Form $f 520 448 (L 'Add agent - pairing code' '新增 agent - 配對碼')
+  Init-Form $f 520 496 (L 'Add agent - pairing code' '新增 agent - 配對碼')
   $f.TopMost=$true
   [void](Add-Header $f (L 'Add your agent' '新增你的 agent') `
     (L 'Give this code to your agent within 10 minutes.' '10 分鐘內把配對碼給你的 agent。') `
@@ -318,10 +318,27 @@ function Show-Pairing {
     16 88 432 24 10 $false 'sub' 'center' 'card')
   [void](New-Lbl $f (L "Your agent sends POST /pair with this code and its name to this PC's standby-cua URL, stores the returned token, and sends it as X-CUA-Token. It stays locked until you approve on this PC." "Agent 把配對碼和名稱以 POST /pair 送到這台電腦的 standby-cua URL，保存回傳的 token，之後以 X-CUA-Token 發送。在你於這台電腦批准前，它一直保持鎖定。") `
     28 248 464 84 10.5 $false 'sub' 'left' 'bg')
-  $copy=New-Btn $f (L 'Copy code' '複製配對碼') 28 356 224 50 $true {
-    [System.Windows.Forms.Clipboard]::SetText($code)
+  $script:pairCode=$code
+  $copy=New-Btn $f (L 'Copy code' '複製配對碼') 28 342 224 50 $true {
+    [System.Windows.Forms.Clipboard]::SetText($script:pairCode)
+    $this.Text = L 'Copied!' '已複製!'
+    $tm=New-Object System.Windows.Forms.Timer; $tm.Interval=1800
+    $btn=$this
+    $tm.Add_Tick({ $btn.Text = L 'Copy code' '複製配對碼'; $tm.Stop(); $tm.Dispose() }.GetNewClosure())
+    $tm.Start()
   } 'bg'
-  $close=New-Btn $f (L 'Close' '關閉') 268 356 224 50 $false $null 'bg'
+  $promptBtn=New-Btn $f (L 'Copy agent prompt' '複製 agent 提示') 268 342 224 50 $false {
+    $url='https://YOUR-TUNNEL-URL'
+    try { $tj=Get-Content (Join-Path $PSScriptRoot 'tunnel.json') -Raw | ConvertFrom-Json; if ($tj.url) { $url=$tj.url } } catch {}
+    $prompt = "Connect to my standby-cua computer-use MCP server.`n1. Pair (10 min, one-time): POST $url/pair with JSON {`"code`":`"$($script:pairCode)`",`"agent_name`":`"<your name>`"} - save the returned token, never share it.`n2. Add MCP server (Streamable HTTP): URL $url/mcp with header X-CUA-Token: <token from step 1>.`n3. Call session_status, then session_request with your purpose. I must approve on my PC (Guide = you point, I click; Control = you operate). You start locked."
+    [System.Windows.Forms.Clipboard]::SetText($prompt)
+    $this.Text = L 'Copied!' '已複製!'
+    $tm=New-Object System.Windows.Forms.Timer; $tm.Interval=1800
+    $btn=$this
+    $tm.Add_Tick({ $btn.Text = L 'Copy agent prompt' '複製 agent 提示'; $tm.Stop(); $tm.Dispose() }.GetNewClosure())
+    $tm.Start()
+  } 'bg'
+  $close=New-Btn $f (L 'Close' '關閉') 28 402 464 44 $false $null 'bg'
   $close.DialogResult=[System.Windows.Forms.DialogResult]::OK
   $f.AcceptButton=$copy; $f.CancelButton=$close
   [void]$f.ShowDialog()

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- Add Agent UX: pairing code pre-generates when the Agents tab opens, instant Generating/Copied toast feedback (no silent copy), and copy-paste onboarding: Copy agent prompt (pair + MCP URL + approval flow, tunnel URL filled in), Copy MCP config for Claude/Cursor, Copy MCP URL. Windows GUI copy buttons now show Copied! and include Copy agent prompt.
+
 ## 0.3.0
 
 - Native Rust release: Tauri GUI (own exe/icon/tray, no PowerShell console) bundles the Rust MCP server as a sidecar and starts it locked by default. Windows NSIS/MSI installers built in CI with the native server included.

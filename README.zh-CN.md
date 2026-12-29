@@ -11,7 +11,7 @@
 Windows 上 standby-cua **不会弹出 cmd/控制台窗口**：服务器、GUI、托盘和 tunnel 都隐藏启动（`launch-hidden.vbs`），日志写到安装目录（`server.log`、`gui-error.log`、`tunnel.log`），只有启动失败才弹消息框。
 权限逐个目标、一次性，仍要过 UAC。
 
-当前版本 **v0.3.0**（beta，AI 辅助开发；Windows/macOS 实机测试待完成，
+当前版本 **v0.3.1**（beta，AI 辅助开发；Windows/macOS 实机测试待完成，
 Linux 已通过 protocol 测试）。**三个平台安装都不需要管理员权限。**
 
 ## 安装 → 配对 → 批准

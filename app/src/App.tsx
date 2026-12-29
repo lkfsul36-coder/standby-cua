@@ -8,7 +8,7 @@ import { ShieldCheck, Lock, Unlock, Eye, MousePointer2, Plus, Trash2, Pencil, Co
 
 type Agent={id:string;name:string;mode:string;approved:boolean;approvalMode:string;approvedUntil:string|null}
 type State={version:string;agents:Agent[];controller:string|null;tunnel:{mode:string;url:string|null;stable:boolean};reduceAnimations:boolean;pending:{agentId:string;agentName:string;purpose:string;requested:string}|null;queue:string[]}
-const demo:State={version:'0.3.0',agents:[{id:'1',name:'Muse',mode:'guide',approved:false,approvalMode:'none',approvedUntil:null}],controller:null,tunnel:{mode:'none',url:null,stable:false},reduceAnimations:false,pending:null,queue:[]}
+const demo:State={version:'0.3.1',agents:[{id:'1',name:'Muse',mode:'guide',approved:false,approvalMode:'none',approvedUntil:null}],controller:null,tunnel:{mode:'none',url:null,stable:false},reduceAnimations:false,pending:null,queue:[]}
 async function cmd<T>(name:string,args?:Record<string,unknown>):Promise<T>{
   try{ return await invoke<T>(name,args) }catch{ throw new Error('backend-unavailable') }
 }
@@ -16,10 +16,26 @@ export default function App(){
   const [s,setS]=useState<State>(demo); const [live,setLive]=useState(false)
   const [tab,setTab]=useState<'home'|'agents'|'tunnel'|'settings'>('home')
   const [code,setCode]=useState(''); const [copied,setCopied]=useState('')
-  const [token,setToken]=useState(''); const [msg,setMsg]=useState('')
+  const [token,setToken]=useState(''); const [msg,setMsg]=useState(''); const [toast,setToast]=useState(''); const [gen,setGen]=useState(false)
   const refresh=useCallback(async()=>{ try{ setS(await cmd<State>('get_state')); setLive(true) }catch{ setLive(false) } },[])
   useEffect(()=>{ refresh(); const t=setInterval(refresh,2000); return ()=>clearInterval(t) },[refresh])
   const act=async(fn:()=>Promise<unknown>,ok='Done')=>{ try{ await fn(); setMsg(ok); refresh() }catch{ setMsg('Open the desktop app to use this action (browser preview is read-only).') } }
+
+  const showToast=(m:string)=>{setToast(m); setTimeout(()=>setToast(''),2200)}
+  const copyText=async(text:string,label:string)=>{
+    try{ await navigator.clipboard.writeText(text) }catch{
+      const ta=document.createElement('textarea'); ta.value=text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove()
+    }
+    setCopied(label); showToast('Copied ✓ '+label); setTimeout(()=>setCopied(''),2200)
+  }
+  const genCode=useCallback(async()=>{ if(gen) return; setGen(true); showToast('Generating code…');
+    try{ const c=await cmd<string>('pair_code'); setCode(c); showToast('Pairing code ready ✓') }
+    catch{ showToast('Open the desktop app to generate a code') } finally{ setGen(false) } },[gen])
+  // Pre-generate as soon as Agents tab opens so copy is instant.
+  useEffect(()=>{ if(tab==='agents'&&!code) genCode() },[tab]) // eslint-disable-line
+  const baseUrl=s.tunnel.url||'https://YOUR-TUNNEL-URL'
+  const agentPrompt=`Connect to my standby-cua computer-use MCP server.\n\n1. Pair first (code expires in 10 minutes, one-time):\n   POST ${baseUrl}/pair  with JSON {"code":"${code||'PAIRING_CODE'}","agent_name":"<your name>"}\n   Save the returned token. Never share it.\n2. Then add this MCP server (Streamable HTTP):\n   URL: ${baseUrl}/mcp\n   Header: X-CUA-Token: <token from step 1>\n3. Call session_status, then session_request with your purpose. I must approve on my PC (Guide = you point, I click; Control = you operate) before anything runs. You start locked.`
+  const mcpConfig=JSON.stringify({mcpServers:{'standby-cua':{url:baseUrl+'/mcp',headers:{'X-CUA-Token':'<token returned by POST /pair>'}}}},null,2)
   const controlling=s.agents.find(a=>a.id===s.controller)
   const approved=s.agents.filter(a=>a.approved)
   return <div className={`min-h-screen ${s.reduceAnimations?'no-anim':''}`}>
@@ -65,12 +81,23 @@ export default function App(){
         <Card><CardContent>
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div><div className="font-semibold">Pair a new agent</div><p className="text-xs text-zinc-500 mt-1">6-digit code · 10 minutes · one-time · locked until you approve</p></div>
-            <Button onClick={()=>act(async()=>setCode(await cmd<string>('pair_code')),'Pairing code ready')}><Plus size={16}/> Add agent</Button>
+            <Button disabled={gen} onClick={genCode}><Plus size={16}/> {gen?'Generating…':code?'New code':'Add agent'}</Button>
           </div>
+          {gen&&!code&&<div className="mt-5 rounded-2xl bg-zinc-950 border border-zinc-800 py-5 text-center text-sm text-zinc-400 animate-pulse">Generating pairing code…</div>}
           {code&&<div className="mt-5 flex items-center justify-center gap-3 rounded-2xl bg-zinc-950 border border-zinc-800 py-5">
             <span className="text-4xl font-extrabold tracking-[.3em]">{code}</span>
-            <button aria-label="Copy code" onClick={()=>{navigator.clipboard?.writeText(code);setCopied(code)}}>{copied===code?<Check className="text-emerald-400"/>:<Copy className="text-zinc-500"/>}</button>
+            <button aria-label="Copy code" className="rounded-full p-2 hover:bg-zinc-800 active:scale-90 transition" onClick={()=>copyText(code,'pairing code')}>{copied==='pairing code'?<Check className="text-emerald-400"/>:<Copy className="text-zinc-400"/>}</button>
           </div>}
+          <div className="mt-5 rounded-2xl border border-zinc-800 bg-zinc-950/60 p-4">
+            <div className="font-semibold text-sm">Your agent doesn't know this app yet — paste this to it</div>
+            <p className="text-xs text-zinc-500 mt-1">Works for Claude, Cursor, ChatGPT/Codex, Gemini CLI and other MCP agents. {s.tunnel.url?'Tunnel URL is filled in.':'Start a tunnel first so the URL is filled in automatically.'}</p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Button size="sm" onClick={()=>copyText(agentPrompt,'agent prompt')}><Copy size={14}/> Copy agent prompt</Button>
+              <Button size="sm" variant="secondary" onClick={()=>copyText(mcpConfig,'MCP config')}><Copy size={14}/> Copy MCP config (Claude/Cursor)</Button>
+              <Button size="sm" variant="ghost" onClick={()=>copyText(baseUrl+'/mcp','MCP URL')}><Link2 size={14}/> Copy MCP URL</Button>
+            </div>
+            <pre className="mt-3 max-h-36 overflow-auto whitespace-pre-wrap rounded-xl bg-zinc-900 p-3 text-[11px] leading-5 text-zinc-400">{agentPrompt}</pre>
+          </div>
         </CardContent></Card>
         {s.agents.length===0&&<p className="text-center text-sm text-zinc-500 py-8">No agents paired yet.</p>}
         {s.agents.map(a=><Card key={a.id}><CardContent className="flex flex-wrap items-center gap-4">
@@ -102,7 +129,7 @@ export default function App(){
           </CardContent></Card>
         </div>
         {s.tunnel.url&&<Card><CardContent className="flex items-center justify-between gap-3"><div className="min-w-0"><div className="text-xs text-zinc-500">Current URL {s.tunnel.stable?'· stable':'· may change on restart'}</div><div className="truncate font-mono text-sm">{s.tunnel.url}</div></div>
-          <Button size="sm" variant="secondary" onClick={()=>navigator.clipboard?.writeText(s.tunnel.url!)}><Copy size={14}/> Copy</Button></CardContent></Card>}
+          <Button size="sm" variant="secondary" onClick={()=>copyText(s.tunnel.url!,'tunnel URL')}><Copy size={14}/> Copy</Button></CardContent></Card>}
         <ol className="space-y-2 text-sm text-zinc-400">
           {['Cloudflare → Zero Trust → Networks → Tunnels → Create tunnel','Copy only the tunnel token, paste it above','Public Hostname: cua.your-domain.com → http://127.0.0.1:18766','Access app + service token for your agent'].map((t,i)=><li key={i} className="flex gap-3"><span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-zinc-800 text-xs font-bold">{i+1}</span>{t}</li>)}
         </ol>
@@ -123,6 +150,7 @@ export default function App(){
       {msg&&<p className="text-center text-xs text-zinc-500">{msg}{live?'':' · preview data'}</p>}
     </main>
 
+    {toast&&<div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 rounded-full bg-emerald-500 px-5 py-2.5 text-sm font-bold text-white shadow-2xl slideup">{toast}</div>}
     <nav className="fixed bottom-5 left-1/2 flex -translate-x-1/2 gap-1 rounded-full border border-zinc-800 bg-zinc-900/90 p-1.5 shadow-2xl backdrop-blur">
       {([['home',Sparkles,'Home'],['agents',Users,'Agents'],['tunnel',Globe,'Tunnel'],['settings',Settings2,'Settings']] as const).map(([k,Icon,label])=>
         <button key={k} onClick={()=>setTab(k)} className={`flex items-center gap-2 rounded-full px-4 py-2.5 text-sm font-semibold transition ${tab===k?'bg-orange-500 text-white':'text-zinc-400 hover:text-white'}`}><Icon size={16}/><span className="hidden sm:inline">{label}</span></button>)}
