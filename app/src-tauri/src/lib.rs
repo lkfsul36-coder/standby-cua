@@ -107,8 +107,11 @@ fn get_state() -> Value {
         })).collect::<Vec<_>>(),
         "controller": controller,
         "queue": queue.iter().filter_map(|e| e["agentId"].as_str().map(String::from)).collect::<Vec<_>>(),
-        "tunnel": if t.is_null() { json!({"mode":"none","url":null,"stable":false}) }
-                  else { json!({"mode":t["mode"],"url":t["url"],"stable":t["mode"]=="named"}) },
+        "tunnel": if t.is_null() { json!({"mode":"none","url":null,"stable":false,"status":"idle","message":null,"progress":null}) }
+                  else { json!({"mode":t["mode"],"url":t["url"],"stable":t["mode"]=="named",
+                      // Legacy tunnel.json had no status: never claim connected unverified.
+                      "status": t["status"].as_str().unwrap_or(if t["url"].is_null() {"idle"} else {"unknown"}),
+                      "message": t["message"], "progress": t["progress"]}) },
         "reduceAnimations": read_json("config.json", json!({}))["reduceAnimations"] == true,
         "tunnelChoice": read_json("config.json", json!({}))["tunnelChoice"],
         "firstRunDone": read_json("config.json", json!({}))["firstRunDone"] == true,
@@ -191,6 +194,56 @@ fn set_tunnel_choice(choice: String) {
     write_json("config.json", &cfg); audit("tunnel-choice", &choice);
 }
 
+
+// Tunnel status is explicit so the GUI never guesses: downloading
+// (only while cloudflared really downloads, with progress) -> starting
+// -> connected (only after cloudflared logs "Registered tunnel
+// connection") or error (with the real reason).
+fn set_tunnel(mode: &str, url: Option<&str>, status: &str, message: &str, progress: Option<u64>) {
+    write_json("tunnel.json", &json!({"mode":mode,"url":url,"status":status,
+        "message":message,"progress":progress,"started":iso(now_s())}));
+}
+fn update_tunnel(patch: Value) {
+    let mut t = read_json("tunnel.json", json!({}));
+    if !t.is_object() { t = json!({}); }
+    if let (Some(obj), Some(p)) = (t.as_object_mut(), patch.as_object()) {
+        for (k, v) in p { obj.insert(k.clone(), v.clone()); }
+    }
+    write_json("tunnel.json", &t);
+}
+fn watch_tunnel(mut child: std::process::Child, mode: &'static str, mut url: Option<String>) {
+    std::thread::spawn(move || {
+        let mut connected = false;
+        if let Some(stderr) = child.stderr.take() {
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                if mode == "quick" && url.is_none() {
+                    if let Some(i) = line.find("https://") {
+                        let u: String = line[i..].chars().take_while(|c| c.is_ascii_alphanumeric() || "-.:/".contains(*c)).collect();
+                        if u.contains(".trycloudflare.com") {
+                            url = Some(u.clone());
+                            if !connected {
+                                update_tunnel(json!({"url":u,"status":"starting","message":"Tunnel URL ready — connecting to Cloudflare…","progress":null}));
+                            }
+                        }
+                    }
+                }
+                if line.contains("Registered tunnel connection") && !connected {
+                    connected = true;
+                    update_tunnel(json!({"url":url.clone(),"status":"connected",
+                        "message":"Connected ✓ Cloudflare registered this tunnel connection.","progress":null}));
+                    audit("tunnel", &format!("{mode} connected (registered)"));
+                }
+            }
+        }
+        let _ = child.wait();
+        // Process ended: say so plainly instead of leaving a stale URL.
+        update_tunnel(json!({"status":"error","progress":null,
+            "message": if connected { "Tunnel disconnected — cloudflared stopped. Start it again." }
+                       else { "Tunnel failed to connect — cloudflared stopped before registering. Check hostname/token, then try again." }}));
+        audit("tunnel", &format!("{mode} cloudflared exited connected={connected}"));
+    });
+}
+
 // cloudflared is NOT assumed installed: Ethan hit "cloudflared not
 // found" on a clean Windows PC. Find it beside the exe / in the app
 // data dir / on PATH, otherwise download the official Cloudflare
@@ -211,7 +264,7 @@ fn cf_download_url() -> Result<String, String> {
         else { format!("cloudflared-linux-{arch}") };
     Ok(format!("https://github.com/cloudflare/cloudflared/releases/latest/download/{asset}"))
 }
-fn ensure_cloudflared() -> Result<PathBuf, String> {
+fn ensure_cloudflared(mode: &str, url: Option<&str>) -> Result<PathBuf, String> {
     // 1) Beside the exe (bundled/manual), 2) app data dir (downloaded
     // earlier), 3) PATH.
     if let Ok(exe) = std::env::current_exe() {
@@ -231,15 +284,46 @@ fn ensure_cloudflared() -> Result<PathBuf, String> {
     // 4) Download official release. curl.exe ships with Windows 10+;
     // no console window (CREATE_NO_WINDOW via hide_console).
     let _ = fs::create_dir_all(home());
-    let url = cf_download_url()?;
+    let dl_url = cf_download_url()?;
     let tmp = home().join(format!(".cloudflared-download-{}", std::process::id()));
     let _ = fs::remove_file(&tmp);
     let curl = if cfg!(target_os = "windows") { "curl.exe" } else { "curl" };
+    // Only now is a download really happening: show progress. If
+    // cloudflared already existed we returned above and no progress
+    // bar ever appears.
+    set_tunnel(mode, url, "downloading", "Downloading cloudflared (one-time, ~56 MB)…", Some(0));
+    // Total size for a real percentage (last Content-Length after redirects).
+    let total: u64 = {
+        let mut head = std::process::Command::new(curl);
+        head.args(["-sI", "-L", "--max-time", "15"]).arg(&dl_url);
+        hide_console(&mut head);
+        head.output().ok().and_then(|o| {
+            String::from_utf8_lossy(&o.stdout).lines()
+                .filter_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").and_then(|v| v.trim().parse::<u64>().ok()))
+                .last()
+        }).unwrap_or(0)
+    };
     let mut cmd = std::process::Command::new(curl);
-    cmd.args(["-L", "--fail", "--retry", "2", "-o"]).arg(&tmp).arg(&url)
+    cmd.args(["-L", "--fail", "--retry", "2", "-o"]).arg(&tmp).arg(&dl_url)
         .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     hide_console(&mut cmd);
-    let status = cmd.status().map_err(|e| format!("downloading cloudflared failed: {e}"))?;
+    let mut child = cmd.spawn().map_err(|e| format!("downloading cloudflared failed: {e}"))?;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => {
+                if total > 0 {
+                    let got = fs::metadata(&tmp).map(|m| m.len()).unwrap_or(0);
+                    let pct = ((got * 100) / total).min(99);
+                    set_tunnel(mode, url, "downloading",
+                        &format!("Downloading cloudflared (one-time)… {} / {} MB", got / 1_000_000, total / 1_000_000),
+                        Some(pct));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(300));
+            }
+            Err(e) => return Err(format!("downloading cloudflared failed: {e}")),
+        }
+    };
     if !status.success() {
         let _ = fs::remove_file(&tmp);
         return Err(format!("downloading cloudflared failed (curl exit {status}). Check your internet connection and try again."));
@@ -267,33 +351,25 @@ fn ensure_cloudflared() -> Result<PathBuf, String> {
         return Err("cloudflared was downloaded but did not run. Check antivirus/antimalware, then try again.".into());
     }
     audit("tunnel", "cloudflared downloaded automatically");
+    set_tunnel(mode, url, "starting", "cloudflared downloaded ✓ Starting tunnel…", None);
     Ok(dest)
 }
 
 #[tauri::command]
 async fn start_quick_tunnel() -> Result<(), String> {
-    // Capture cloudflared stderr and record the real trycloudflare URL
-    // in tunnel.json so Copy prompt never contains a placeholder.
-    let cf = ensure_cloudflared()?;
+    set_tunnel("quick", None, "starting", "Starting Quick Tunnel…", None);
+    let cf = ensure_cloudflared("quick", None)
+        .map_err(|e| { set_tunnel("quick", None, "error", &e, None); e })?;
     let mut cmd = std::process::Command::new(&cf);
     cmd.args(["tunnel", "--url", "http://127.0.0.1:18766"])
         .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped());
     hide_console(&mut cmd);
-    let mut child = cmd.spawn().map_err(|e| format!("starting cloudflared failed: {e}"))?;
-    write_json("tunnel.json", &json!({"mode":"quick","url":null,"started":iso(now_s())}));
-    if let Some(stderr) = child.stderr.take() {
-        std::thread::spawn(move || {
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                if let Some(i) = line.find("https://") {
-                    let url: String = line[i..].chars().take_while(|c| c.is_ascii_alphanumeric() || "-.:/".contains(*c)).collect();
-                    if url.contains(".trycloudflare.com") {
-                        write_json("tunnel.json", &json!({"mode":"quick","url":url,"started":iso(now_s())}));
-                        audit("tunnel", &format!("quick url ready {url}"));
-                    }
-                }
-            }
-        });
-    }
+    let child = cmd.spawn().map_err(|e| {
+        let m = format!("starting cloudflared failed: {e}");
+        set_tunnel("quick", None, "error", &m, None); m
+    })?;
+    set_tunnel("quick", None, "starting", "Starting Quick Tunnel — waiting for Cloudflare to register…", None);
+    watch_tunnel(child, "quick", None);
     audit("tunnel", "quick started from GUI");
     Ok(())
 }
@@ -308,12 +384,23 @@ async fn save_named_tunnel(token: String, hostname: String) -> Result<(), String
     }
     let _ = fs::create_dir_all(home());
     fs::write(home().join("token.txt"), &token).map_err(|e| e.to_string())?;
-    let cf = ensure_cloudflared()?;
+    let url = format!("https://{host}");
+    set_tunnel("named", Some(&url), "starting", "Starting Named Tunnel…", None);
+    let cf = ensure_cloudflared("named", Some(&url))
+        .map_err(|e| { set_tunnel("named", Some(&url), "error", &e, None); e })?;
     let mut cmd = std::process::Command::new(&cf);
-    cmd.args(["tunnel", "run", "--token", &token]);
+    cmd.args(["tunnel", "run", "--token", &token])
+        .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped());
     hide_console(&mut cmd);
-    cmd.spawn().map_err(|e| format!("starting cloudflared failed: {e}"))?;
-    write_json("tunnel.json", &json!({"mode":"named","url":format!("https://{host}"),"started":iso(now_s())}));
+    let child = cmd.spawn().map_err(|e| {
+        let m = format!("starting cloudflared failed: {e}");
+        set_tunnel("named", Some(&url), "error", &m, None); m
+    })?;
+    // Not "connected" yet: watch_tunnel flips it only when Cloudflare
+    // registers the connection, or to error if cloudflared exits.
+    set_tunnel("named", Some(&url), "starting",
+        "Starting Named Tunnel — waiting for Cloudflare to register…", None);
+    watch_tunnel(child, "named", Some(url));
     audit("tunnel", "named started from GUI");
     Ok(())
 }

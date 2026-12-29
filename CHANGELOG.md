@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.9
+
+- Tunnel status is now clear and verified: the Tunnel page (and Home) shows a big status card — Downloading cloudflared with a real progress bar only while it actually downloads (never when already present), Starting while waiting, green Connected ✓ only after cloudflared logs that Cloudflare registered the connection, or red Not connected with the real reason if cloudflared exits. Copy prompt now waits for verified Connected instead of trusting a saved URL. Removed the confusing "(downloading cloudflared if needed)" message.
+
 ## 0.3.8
 
 - Removed the legacy PowerShell installer from releases: Windows downloads are now only the native Tauri `standby-cua_<version>_x64-setup.exe` / `_x64_en-US.msi`. Release workflow no longer builds/uploads `standby-cua-setup.exe`, `standby-cua.msi` or the Windows portable zip; README updated.

@@ -7,8 +7,8 @@ import { Switch } from '@/components/ui/switch'
 import { ShieldCheck, Lock, Download, RefreshCw, Unlock, Eye, MousePointer2, Plus, Trash2, Pencil, Copy, Check, Globe, Zap, Link2, Settings2, Users, Sparkles, X, Timer, ChevronRight } from 'lucide-react'
 
 type Agent={id:string;name:string;mode:string;approved:boolean;approvalMode:string;approvedUntil:string|null}
-type State={version:string;agents:Agent[];controller:string|null;tunnel:{mode:string;url:string|null;stable:boolean};tunnelChoice:string|null;firstRunDone:boolean;reduceAnimations:boolean;pending:{agentId:string;agentName:string;purpose:string;requested:string}|null;queue:string[];autoCheckUpdates:boolean}
-const demo:State={version:'0.3.8',agents:[{id:'1',name:'Muse',mode:'guide',approved:false,approvalMode:'none',approvedUntil:null}],controller:null,tunnel:{mode:'none',url:null,stable:false},tunnelChoice:null,firstRunDone:false,reduceAnimations:false,pending:null,queue:[],autoCheckUpdates:true}
+type State={version:string;agents:Agent[];controller:string|null;tunnel:{mode:string;url:string|null;stable:boolean;status:string;message:string|null;progress:number|null};tunnelChoice:string|null;firstRunDone:boolean;reduceAnimations:boolean;pending:{agentId:string;agentName:string;purpose:string;requested:string}|null;queue:string[];autoCheckUpdates:boolean}
+const demo:State={version:'0.3.9',agents:[{id:'1',name:'Muse',mode:'guide',approved:false,approvalMode:'none',approvedUntil:null}],controller:null,tunnel:{mode:'none',url:null,stable:false,status:'idle',message:null,progress:null},tunnelChoice:null,firstRunDone:false,reduceAnimations:false,pending:null,queue:[],autoCheckUpdates:true}
 // Tauri v2 injects __TAURI_INTERNALS__ into the desktop webview; a plain
 // browser preview has neither that nor isTauri(). Only the preview is
 // read-only — inside the desktop app, surface the real backend error
@@ -27,7 +27,7 @@ export default function App(){
   const [update,setUpdate]=useState<{version:string;url:string;page:string}|null>(null); const [updMsg,setUpdMsg]=useState(''); const updChecked=useRef(false)
   const [token,setToken]=useState(''); const [hostname,setHostname]=useState(''); const guided=useRef(false); const [msg,setMsg]=useState(''); const [toast,setToast]=useState(''); const [gen,setGen]=useState(false)
   const refresh=useCallback(async()=>{ try{ const st=await cmd<State>('get_state'); setS(st); setLive(true); return st }catch{ setLive(false); return null } },[])
-  useEffect(()=>{ refresh(); const t=setInterval(refresh,2000); return ()=>clearInterval(t) },[refresh])
+  useEffect(()=>{ refresh(); const t=setInterval(refresh,1000); return ()=>clearInterval(t) },[refresh])
   // First start: guide page to choose Try (Quick) vs Long-term (Named).
   useEffect(()=>{ if(live&&!guided.current&&!s.firstRunDone&&s.tunnel.mode==='none'){ guided.current=true; setTab('guide') } },[live,s.firstRunDone,s.tunnel.mode])
   const act=async(fn:()=>Promise<unknown>,ok='Done')=>{ try{ await fn(); setMsg(ok); refresh() }catch(e){ setMsg(errText(e)) } }
@@ -44,25 +44,27 @@ export default function App(){
     catch(e){ showToast(inDesktopApp()?errText(e):'Open the desktop app to generate a code') } finally{ setGen(false) } },[gen])
   // Pre-generate as soon as Agents tab opens so copy is instant.
   useEffect(()=>{ if(tab==='agents'&&!code) genCode() },[tab]) // eslint-disable-line
-  const baseUrl=s.tunnel.url
+  const baseUrl=s.tunnel.status==='connected'?s.tunnel.url:null
   const buildPrompt=(c:string,url:string)=>`Connect to my standby-cua computer-use MCP server.\n\n1. Pair first (code expires in 10 minutes, one-time):\n   POST ${url}/pair  with JSON {"code":"${c||'PAIRING_CODE'}","agent_name":"<your name>"}\n   Save the returned token. Never share it.\n2. Then add this MCP server (Streamable HTTP):\n   URL: ${url}/mcp\n   Header: X-CUA-Token: <token from step 1>\n3. Call session_status, then session_request with your purpose. I must approve on my PC (Guide = you point, I click; Control = you operate) before anything runs. You start locked.\n\nHow to control (read this):\n- Tools: call tools/list after connecting (40 tools: session_status/session_request/session_revoke, screen_capture, click/click_text/type/key/scroll/drag, guide_show/guide_next/guide_close/guide_status, shell/file/process/clipboard/window tools).\n- Guide vs Control: Guide = you point with guide_show (highlight + step card), the user clicks; Control = you operate directly. Ask for the mode you need in session_request; the user chooses and can switch/lock any time.\n- Screenshot first: always screen_capture before acting and after each action to verify; never click blind. Prefer click_text/UI elements over raw coordinates when available.\n- Approval: you start locked; nothing runs until the user approves on the PC (name + purpose shown). Approval expires (default 2h); admin actions need separate one-time approval with a 5s cooldown; dangerous shell commands need extra approval.\n- Orange cursor/frame: while you guide or control, an orange frame and orange AI cursor show the user exactly where you are acting; they disappear when locked.\n- Audit: every action is logged (text only, 30 days) with your agent name.\n- Revoke: the user can lock/revoke you instantly in the GUI/tray or by saying stop; call session_revoke yourself when finished. If a call returns LOCKED, stop and ask the user to approve again.`
   const agentPrompt=baseUrl?buildPrompt(code,baseUrl):''
   // Block placeholder prompts: auto-start the chosen tunnel first, wait for a real URL.
   const ensureTunnelUrl=async():Promise<string|null>=>{
-    if(s.tunnel.url) return s.tunnel.url
+    if(s.tunnel.url&&s.tunnel.status==='connected') return s.tunnel.url
+    if(s.tunnel.status==='downloading'||s.tunnel.status==='starting'){ showToast('Tunnel is '+s.tunnel.status+'… wait for Connected ✓ on the Tunnel page',4500); setTab('tunnel'); return null }
+    if(s.tunnel.status==='error'){ showToast('⚠ Tunnel not connected: '+(s.tunnel.message||'see Tunnel page'),6000); setTab('tunnel'); return null }
     const choice=s.tunnelChoice
     if(!choice){ showToast('⚠ Choose Try or Long-term tunnel first — prompt not copied',4500); setTab('guide'); return null }
     if(choice==='named'){ showToast('⚠ Long-term tunnel not ready: enter hostname + token — prompt not copied',4500); setTab('tunnel'); return null }
     if(choice!=='quick'){ showToast('⚠ No tunnel chosen yet — prompt not copied',4500); setTab('guide'); return null }
-    showToast('Starting Quick Tunnel… (downloading cloudflared if needed) waiting for URL',30000)
+    showToast('Starting Quick Tunnel… watch the status on the Tunnel page',4000); setTab('tunnel')
     try{ await cmd('start_quick_tunnel') }catch(e){ showToast('⚠ Could not start Quick Tunnel: '+errText(e)+' — prompt not copied',6000); setTab('tunnel'); return null }
-    for(let i=0;i<30;i++){ await new Promise(r=>setTimeout(r,1000)); const st=await refresh(); if(st?.tunnel.url) return st.tunnel.url }
-    showToast('⚠ Tunnel URL not ready yet — prompt not copied. Try again in a few seconds.',5000); setTab('tunnel'); return null
+    for(let i=0;i<90;i++){ await new Promise(r=>setTimeout(r,1000)); const st=await refresh(); if(st?.tunnel.url&&st.tunnel.status==='connected') return st.tunnel.url; if(st?.tunnel.status==='error') break }
+    showToast('⚠ Tunnel not connected yet — prompt not copied. See status on the Tunnel page.',5000); setTab('tunnel'); return null
   }
   const chooseTunnel=async(choice:'quick'|'named'|'skip')=>{
     try{ await cmd('set_tunnel_choice',{choice}) }catch(e){ showToast(inDesktopApp()?errText(e):'Open the desktop app to save your choice'); return }
     await refresh()
-    if(choice==='quick'){ showToast('Try it: starting Quick Tunnel… (downloading cloudflared if needed)',30000); try{ await cmd('start_quick_tunnel') }catch(e){ showToast('⚠ Could not start Quick Tunnel: '+errText(e),6000) } setTab('agents') }
+    if(choice==='quick'){ setTab('tunnel'); showToast('Starting Quick Tunnel…',3000); try{ await cmd('start_quick_tunnel') }catch(e){ showToast('⚠ Could not start Quick Tunnel: '+errText(e),6000) } }
     else if(choice==='named'){ setTab('tunnel') }
     else setTab('home')
   }
@@ -97,6 +99,7 @@ export default function App(){
   const openUpdate=async()=>{ if(!update) return
     try{ await cmd('open_update',{url:update.url}); showToast('Opening installer download — run it to update') }
     catch{ window.open(update.url,'_blank') } }
+  const tunnelBusy=s.tunnel.status==='downloading'||s.tunnel.status==='starting'
   const controlling=s.agents.find(a=>a.id===s.controller)
   const approved=s.agents.filter(a=>a.approved)
   return <div className={`min-h-screen ${s.reduceAnimations?'no-anim':''}`}>
@@ -128,7 +131,7 @@ export default function App(){
         <div className="grid gap-3 sm:grid-cols-3">
           {[
             {n:1,t:'Add agent',d:'Copy a prompt for your agent',icon:Plus,go:()=>setTab('agents')},
-            {n:2,t:'Tunnel',d:s.tunnel.url??'Quick or Named tunnel',icon:Globe,go:()=>setTab('tunnel')},
+            {n:2,t:'Tunnel',d:s.tunnel.status==='connected'?'Connected ✓ '+(s.tunnel.url??''):s.tunnel.mode==='none'?'Quick or Named tunnel':(s.tunnel.message??s.tunnel.status),icon:Globe,go:()=>setTab('tunnel')},
             {n:3,t:'Approve',d:'Guide or Control, you choose',icon:ShieldCheck,go:()=>setTab('agents')},
           ].map(x=><button key={x.n} onClick={x.go} className="text-left"><Card className="h-full transition hover:border-orange-500/50 hover:-translate-y-0.5"><CardContent>
             <div className="flex items-center justify-between"><span className="grid h-9 w-9 place-items-center rounded-full bg-orange-500/15 text-orange-400 font-bold">{x.n}</span><ChevronRight className="text-zinc-600" size={18}/></div>
@@ -138,7 +141,7 @@ export default function App(){
         </div>
 
         <Card><CardContent className="flex items-center justify-between gap-4">
-          <div><div className="font-semibold">Tunnel</div><div className="text-xs text-zinc-500 mt-1">{s.tunnel.mode==='none'?'Not set up yet — Quick Tunnel needs no account.':`${s.tunnel.mode} · ${s.tunnel.url??''}`}</div></div>
+          <div><div className="font-semibold">Tunnel</div><div className="text-xs mt-1">{s.tunnel.mode==='none'?<span className="text-zinc-500">Not set up yet — Quick Tunnel needs no account.</span>:<TunnelStatusLine t={s.tunnel}/>}</div></div>
           <Button variant="secondary" size="sm" onClick={()=>setTab('tunnel')}>Set up</Button>
         </CardContent></Card>
       </>}
@@ -177,13 +180,13 @@ export default function App(){
           </div>}
           <div className="mt-5 rounded-2xl border border-zinc-800 bg-zinc-950/60 p-4">
             <div className="font-semibold text-sm">Your agent doesn't know this app yet — paste this to it</div>
-            <p className="text-xs text-zinc-500 mt-1">Works for Claude, Cursor, ChatGPT/Codex, Gemini CLI and other MCP agents. {s.tunnel.url?'Tunnel URL is filled in.':'Start a tunnel first so the URL is filled in automatically.'}</p>
+            <p className="text-xs text-zinc-500 mt-1">Works for Claude, Cursor, ChatGPT/Codex, Gemini CLI and other MCP agents. {s.tunnel.status==='connected'?'Tunnel connected ✓ URL is filled in.':'Start a tunnel and wait for Connected ✓ so the URL is filled in automatically.'}</p>
             <div className="mt-3 flex flex-wrap gap-2">
               <Button size="sm" variant="secondary" onClick={copyPrompt}><Copy size={14}/> Copy prompt</Button>
               <Button size="sm" variant="secondary" onClick={copyMcpConfig}><Copy size={14}/> Copy MCP config (Claude/Cursor)</Button>
               <Button size="sm" variant="ghost" onClick={copyMcpUrl}><Link2 size={14}/> Copy MCP URL</Button>
             </div>
-            {baseUrl?<pre className="mt-3 max-h-36 overflow-auto whitespace-pre-wrap rounded-xl bg-zinc-900 p-3 text-[11px] leading-5 text-zinc-400">{agentPrompt}</pre>:<div className="mt-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs leading-5 text-amber-300">⚠ No tunnel URL yet. Copy prompt is blocked until a real URL is ready — it will auto-start your chosen tunnel first. <button className="underline font-bold" onClick={()=>setTab(s.tunnelChoice?'tunnel':'guide')}>{s.tunnelChoice?'Open tunnel setup':'Choose Try or Long-term'}</button></div>}
+            {baseUrl?<pre className="mt-3 max-h-36 overflow-auto whitespace-pre-wrap rounded-xl bg-zinc-900 p-3 text-[11px] leading-5 text-zinc-400">{agentPrompt}</pre>:<div className="mt-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs leading-5 text-amber-300">⚠ Tunnel not connected yet. Copy prompt is blocked until Connected ✓ — it will auto-start your chosen tunnel first. <button className="underline font-bold" onClick={()=>setTab(s.tunnelChoice?'tunnel':'guide')}>{s.tunnelChoice?'Open tunnel setup':'Choose Try or Long-term'}</button></div>}
           </div>
         </CardContent></Card>
         {s.agents.length===0&&<p className="text-center text-sm text-zinc-500 py-8">No agents paired yet.</p>}
@@ -202,22 +205,21 @@ export default function App(){
       {tab==='tunnel'&&<>
         <h2 className="text-2xl font-bold flex items-center gap-2"><Globe/> Tunnel</h2>
         <p className="text-sm text-zinc-400">No public IP needed. Your agent reaches this PC through an outbound tunnel.</p>
+        <TunnelStatusCard t={s.tunnel} copyUrl={u=>copyText(u,'tunnel URL')}/>
         <div className="grid gap-4 sm:grid-cols-2">
           <Card className="border-orange-500/40"><CardContent>
             <Zap className="text-orange-400"/><h3 className="mt-3 font-bold">Quick Tunnel</h3>
             <p className="mt-1 text-xs leading-5 text-zinc-500">Try it now. No Cloudflare account, instant temporary URL. URL changes on restart.</p>
-            <Button className="mt-4 w-full" onClick={()=>chooseTunnel('quick')}>Start Quick Tunnel</Button>
+            <Button className="mt-4 w-full" disabled={tunnelBusy} onClick={()=>chooseTunnel('quick')}>{tunnelBusy?'Working… see status above':'Start Quick Tunnel'}</Button>
           </CardContent></Card>
           <Card><CardContent>
             <Link2 className="text-sky-400"/><h3 className="mt-3 font-bold">Named Tunnel + Access</h3>
             <p className="mt-1 text-xs leading-5 text-zinc-500">Stable URL for everyday use. Needs your domain on Cloudflare (free cc.cd / dpdns.org work).</p>
             <input value={hostname} onChange={e=>setHostname(e.target.value)} placeholder="Hostname e.g. cua.your-domain.com" className="mt-4 w-full rounded-full border border-zinc-700 bg-zinc-950 px-4 py-2.5 text-sm outline-none focus:border-orange-500"/>
             <input type="password" value={token} onChange={e=>setToken(e.target.value)} placeholder="Paste tunnel token (stored only here)" className="mt-3 w-full rounded-full border border-zinc-700 bg-zinc-950 px-4 py-2.5 text-sm outline-none focus:border-orange-500"/>
-            <Button variant="secondary" className="mt-3 w-full" onClick={()=>{showToast('Starting Named Tunnel… (downloading cloudflared if needed)',30000);act(async()=>{await cmd('set_tunnel_choice',{choice:'named'});await cmd('save_named_tunnel',{token,hostname})},'Named tunnel saved — URL filled in')}}>Save + start</Button>
+            <Button variant="secondary" className="mt-3 w-full" disabled={tunnelBusy} onClick={()=>{showToast('Starting Named Tunnel…',3000);act(async()=>{await cmd('set_tunnel_choice',{choice:'named'});await cmd('save_named_tunnel',{token,hostname})},'Starting — watch the status above until Connected ✓')}}>{tunnelBusy?'Working… see status above':'Save + start'}</Button>
           </CardContent></Card>
         </div>
-        {s.tunnel.url&&<Card><CardContent className="flex items-center justify-between gap-3"><div className="min-w-0"><div className="text-xs text-zinc-500">Current URL {s.tunnel.stable?'· stable':'· may change on restart'}</div><div className="truncate font-mono text-sm">{s.tunnel.url}</div></div>
-          <Button size="sm" variant="secondary" onClick={()=>copyText(s.tunnel.url!,'tunnel URL')}><Copy size={14}/> Copy</Button></CardContent></Card>}
         <ol className="space-y-2 text-sm text-zinc-400">
           {['Cloudflare → Zero Trust → Networks → Tunnels → Create tunnel','Copy only the tunnel token, paste it above','Public Hostname: cua.your-domain.com → http://127.0.0.1:18766','Access app + service token for your agent'].map((t,i)=><li key={i} className="flex gap-3"><span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-zinc-800 text-xs font-bold">{i+1}</span>{t}</li>)}
         </ol>
@@ -250,6 +252,45 @@ export default function App(){
 
     {s.pending&&<ApprovalInvite pending={s.pending} reduce={s.reduceAnimations} done={()=>{setMsg('');refresh()}}/>}
   </div>
+}
+
+
+type TunnelState=State['tunnel']
+function TunnelStatusLine({t}:{t:TunnelState}){
+  if(t.status==='connected') return <span className="font-bold text-emerald-400">● Connected ✓ <span className="font-mono font-normal break-all">{t.url}</span></span>
+  if(t.status==='downloading') return <span className="font-bold text-sky-400">● Downloading cloudflared… {t.progress??0}%</span>
+  if(t.status==='starting') return <span className="font-bold text-amber-400">● Starting… waiting for Cloudflare to register</span>
+  if(t.status==='error') return <span className="font-bold text-red-400">● Not connected — {t.message}</span>
+  if(t.status==='unknown') return <span className="font-bold text-amber-400">● Status unknown — restart the tunnel to verify</span>
+  return <span className="text-zinc-500">Not connected</span>
+}
+function TunnelStatusCard({t,copyUrl}:{t:TunnelState;copyUrl:(u:string)=>void}){
+  const tone=t.status==='connected'?'border-emerald-500/60 bg-emerald-500/10'
+    :t.status==='error'?'border-red-500/60 bg-red-500/10'
+    :t.status==='downloading'?'border-sky-500/60 bg-sky-500/10'
+    :(t.status==='starting'||t.status==='unknown')?'border-amber-500/60 bg-amber-500/10':'border-zinc-800'
+  const title=t.status==='connected'?'Connected ✓'
+    :t.status==='downloading'?'Downloading cloudflared…'
+    :t.status==='starting'?'Starting tunnel…'
+    :t.status==='error'?'Not connected'
+    :t.status==='unknown'?'Status unknown':'No tunnel yet'
+  return <Card className={tone}><CardContent>
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="min-w-0">
+        <div className="text-lg font-extrabold">{title}{t.mode!=='none'&&<span className="ml-2 text-xs font-semibold text-zinc-400">{t.mode==='named'?'Named Tunnel':'Quick Tunnel'}</span>}</div>
+        <p className="mt-1 text-sm text-zinc-300">{t.message||(t.status==='idle'?'Start Quick Tunnel, or save a Named Tunnel below.':'')}</p>
+        {t.url&&<div className="mt-1 truncate font-mono text-sm">{t.url} <span className="font-sans text-xs text-zinc-500">{t.stable?'· stable':'· may change on restart'}</span></div>}
+      </div>
+      {t.status==='connected'&&t.url&&<Button size="sm" variant="secondary" onClick={()=>copyUrl(t.url!)}><Copy size={14}/> Copy URL</Button>}
+    </div>
+    {t.status==='downloading'&&<div className="mt-4">
+      <div className="h-3 overflow-hidden rounded-full bg-zinc-800">
+        <div className="h-full rounded-full bg-sky-400 transition-all duration-300" style={{width:(t.progress??0)+'%'}}/>
+      </div>
+      <div className="mt-1.5 text-xs font-bold text-sky-300">{t.progress??0}% — one-time download, only shown while downloading</div>
+    </div>}
+    {t.status==='starting'&&<div className="mt-4 h-3 overflow-hidden rounded-full bg-zinc-800"><div className="h-full w-1/3 animate-pulse rounded-full bg-amber-400"/></div>}
+  </CardContent></Card>
 }
 
 function ApprovalInvite({pending,reduce,done}:{pending:NonNullable<State['pending']>;reduce:boolean;done:()=>void}){
