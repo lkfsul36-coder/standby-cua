@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { invoke } from '@tauri-apps/api/core'
+import { invoke, isTauri } from '@tauri-apps/api/core'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -8,9 +8,17 @@ import { ShieldCheck, Lock, Unlock, Eye, MousePointer2, Plus, Trash2, Pencil, Co
 
 type Agent={id:string;name:string;mode:string;approved:boolean;approvalMode:string;approvedUntil:string|null}
 type State={version:string;agents:Agent[];controller:string|null;tunnel:{mode:string;url:string|null;stable:boolean};tunnelChoice:string|null;firstRunDone:boolean;reduceAnimations:boolean;pending:{agentId:string;agentName:string;purpose:string;requested:string}|null;queue:string[]}
-const demo:State={version:'0.3.2',agents:[{id:'1',name:'Muse',mode:'guide',approved:false,approvalMode:'none',approvedUntil:null}],controller:null,tunnel:{mode:'none',url:null,stable:false},tunnelChoice:null,firstRunDone:false,reduceAnimations:false,pending:null,queue:[]}
+const demo:State={version:'0.3.4',agents:[{id:'1',name:'Muse',mode:'guide',approved:false,approvalMode:'none',approvedUntil:null}],controller:null,tunnel:{mode:'none',url:null,stable:false},tunnelChoice:null,firstRunDone:false,reduceAnimations:false,pending:null,queue:[]}
+// Tauri v2 injects __TAURI_INTERNALS__ into the desktop webview; a plain
+// browser preview has neither that nor isTauri(). Only the preview is
+// read-only — inside the desktop app, surface the real backend error
+// instead of misreporting it as browser preview.
+const inDesktopApp=()=>{ try{ return isTauri() }catch{ return '__TAURI_INTERNALS__' in window } }
+const previewMsg='Open the desktop app to use this action (browser preview is read-only).'
+const errText=(e:unknown)=>inDesktopApp()?`Action failed: ${e instanceof Error?e.message:String(e)}`:previewMsg
 async function cmd<T>(name:string,args?:Record<string,unknown>):Promise<T>{
-  try{ return await invoke<T>(name,args) }catch{ throw new Error('backend-unavailable') }
+  if(!inDesktopApp()) throw new Error(previewMsg)
+  return invoke<T>(name,args)
 }
 export default function App(){
   const [s,setS]=useState<State>(demo); const [live,setLive]=useState(false)
@@ -21,7 +29,7 @@ export default function App(){
   useEffect(()=>{ refresh(); const t=setInterval(refresh,2000); return ()=>clearInterval(t) },[refresh])
   // First start: guide page to choose Try (Quick) vs Long-term (Named).
   useEffect(()=>{ if(live&&!guided.current&&!s.firstRunDone&&s.tunnel.mode==='none'){ guided.current=true; setTab('guide') } },[live,s.firstRunDone,s.tunnel.mode])
-  const act=async(fn:()=>Promise<unknown>,ok='Done')=>{ try{ await fn(); setMsg(ok); refresh() }catch{ setMsg('Open the desktop app to use this action (browser preview is read-only).') } }
+  const act=async(fn:()=>Promise<unknown>,ok='Done')=>{ try{ await fn(); setMsg(ok); refresh() }catch(e){ setMsg(errText(e)) } }
 
   const showToast=(m:string,ms=2200)=>{setToast(m); setTimeout(()=>setToast(''),ms)}
   const copyText=async(text:string,label:string)=>{
@@ -32,7 +40,7 @@ export default function App(){
   }
   const genCode=useCallback(async()=>{ if(gen) return; setGen(true); showToast('Generating code…');
     try{ const c=await cmd<string>('pair_code'); setCode(c); showToast('Pairing code ready ✓') }
-    catch{ showToast('Open the desktop app to generate a code') } finally{ setGen(false) } },[gen])
+    catch(e){ showToast(inDesktopApp()?errText(e):'Open the desktop app to generate a code') } finally{ setGen(false) } },[gen])
   // Pre-generate as soon as Agents tab opens so copy is instant.
   useEffect(()=>{ if(tab==='agents'&&!code) genCode() },[tab]) // eslint-disable-line
   const baseUrl=s.tunnel.url
@@ -51,7 +59,7 @@ export default function App(){
     showToast('⚠ Tunnel URL not ready yet — prompt not copied. Try again in a few seconds.',5000); setTab('tunnel'); return null
   }
   const chooseTunnel=async(choice:'quick'|'named'|'skip')=>{
-    try{ await cmd('set_tunnel_choice',{choice}) }catch{ showToast('Open the desktop app to save your choice'); return }
+    try{ await cmd('set_tunnel_choice',{choice}) }catch(e){ showToast(inDesktopApp()?errText(e):'Open the desktop app to save your choice'); return }
     await refresh()
     if(choice==='quick'){ showToast('Try it: starting Quick Tunnel…',8000); try{ await cmd('start_quick_tunnel') }catch{ showToast('⚠ cloudflared not found — install it, then Start Quick Tunnel',5000) } setTab('agents') }
     else if(choice==='named'){ setTab('tunnel') }
@@ -59,7 +67,7 @@ export default function App(){
   }
   const copyPrompt=async()=>{
     const url=await ensureTunnelUrl(); if(!url) return
-    let c=code; if(!c){ setGen(true); showToast('Generating code…'); try{ c=await cmd<string>('pair_code'); setCode(c) }catch{ showToast('Open the desktop app to generate a code'); setGen(false); return } setGen(false) }
+    let c=code; if(!c){ setGen(true); showToast('Generating code…'); try{ c=await cmd<string>('pair_code'); setCode(c) }catch(e){ showToast(inDesktopApp()?errText(e):'Open the desktop app to generate a code'); setGen(false); return } setGen(false) }
     await copyText(buildPrompt(c,url),'prompt (code + URL + instructions)')
   }
   const copyMcpConfig=async()=>{ const url=await ensureTunnelUrl(); if(!url) return; await copyText(JSON.stringify({mcpServers:{'standby-cua':{url:url+'/mcp',headers:{'X-CUA-Token':'<token returned by POST /pair>'}}}},null,2),'MCP config') }

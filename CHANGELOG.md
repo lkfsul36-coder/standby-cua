@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.4
+
+- Fix Tauri detection: desktop app actions no longer misreport backend errors as "browser preview is read-only". Uses isTauri()/__TAURI_INTERNALS__; only a real browser preview is read-only, desktop errors show the real cause.
+
 ## 0.3.3
 
 - First-start guide page: choose Try it (Quick Tunnel) or Long-term (Named Tunnel); choice is marked down in config.json and auto-started before Copy prompt. Copy prompt / MCP config / MCP URL are blocked with a warning until a real tunnel URL is ready — never copies a placeholder. Quick Tunnel URL is now captured from cloudflared into tunnel.json; Named Tunnel asks for hostname so its URL is filled in. Docs: docs/FIRST-START.md.
