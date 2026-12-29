@@ -1,8 +1,10 @@
-name: Release installers
+name: Release portable Linux/macOS
+
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+
 permissions:
   contents: write
 
@@ -11,33 +13,39 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install NSIS + WiX
-        run: |
-          choco install nsis -y --no-progress
-          dotnet tool install --global wix --version 4.0.5
-      - name: Build EXE (NSIS)
-        run: '& "C:\Program Files (x86)\NSIS\makensis.exe" installer\standby-cua.nsi'
-      - name: Build MSI (WiX)
-        working-directory: installer
-        run: wix build Product.wxs -o standby-cua.msi
+
+      - name: Read VERSION
+        id: version
+        shell: bash
+        run: echo "version=$(cat VERSION)" >> "$GITHUB_OUTPUT"
+
+      - name: Build portable archives
+        shell: bash
+        run: python build-portable.py
+
       - name: Checksums
+        shell: bash
         run: |
-          Get-FileHash installer\standby-cua-setup.exe, installer\standby-cua.msi -Algorithm SHA256 |
-            ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } |
-            Out-File installer\SHA256SUMS.txt -Encoding ascii
-          Get-Content installer\SHA256SUMS.txt
-      - uses: actions/upload-artifact@v4
+          cd dist
+          sha256sum standby-cua-portable-linux.tar.gz standby-cua-portable-macos.tar.gz > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload portable archives
+        uses: actions/upload-artifact@v4
         with:
-          name: standby-cua-installers
+          name: standby-cua-portable-${{ steps.version.outputs.version }}
+          if-no-files-found: error
           path: |
-            installer/standby-cua-setup.exe
-            installer/standby-cua.msi
-            installer/SHA256SUMS.txt
+            dist/standby-cua-portable-linux.tar.gz
+            dist/standby-cua-portable-macos.tar.gz
+            dist/SHA256SUMS.txt
+
       - name: Attach to GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ github.ref_name }}
           files: |
-            installer/standby-cua-setup.exe
-            installer/standby-cua.msi
-            installer/SHA256SUMS.txt
+            dist/standby-cua-portable-linux.tar.gz
+            dist/standby-cua-portable-macos.tar.gz
+            dist/SHA256SUMS.txt
