@@ -8,7 +8,7 @@ import { ShieldCheck, Lock, Download, RefreshCw, Unlock, Eye, MousePointer2, Plu
 
 type Agent={id:string;name:string;mode:string;approved:boolean;approvalMode:string;approvedUntil:string|null}
 type State={version:string;agents:Agent[];controller:string|null;tunnel:{mode:string;url:string|null;stable:boolean};tunnelChoice:string|null;firstRunDone:boolean;reduceAnimations:boolean;pending:{agentId:string;agentName:string;purpose:string;requested:string}|null;queue:string[];autoCheckUpdates:boolean}
-const demo:State={version:'0.3.6',agents:[{id:'1',name:'Muse',mode:'guide',approved:false,approvalMode:'none',approvedUntil:null}],controller:null,tunnel:{mode:'none',url:null,stable:false},tunnelChoice:null,firstRunDone:false,reduceAnimations:false,pending:null,queue:[],autoCheckUpdates:true}
+const demo:State={version:'0.3.7',agents:[{id:'1',name:'Muse',mode:'guide',approved:false,approvalMode:'none',approvedUntil:null}],controller:null,tunnel:{mode:'none',url:null,stable:false},tunnelChoice:null,firstRunDone:false,reduceAnimations:false,pending:null,queue:[],autoCheckUpdates:true}
 // Tauri v2 injects __TAURI_INTERNALS__ into the desktop webview; a plain
 // browser preview has neither that nor isTauri(). Only the preview is
 // read-only — inside the desktop app, surface the real backend error
@@ -54,15 +54,15 @@ export default function App(){
     if(!choice){ showToast('⚠ Choose Try or Long-term tunnel first — prompt not copied',4500); setTab('guide'); return null }
     if(choice==='named'){ showToast('⚠ Long-term tunnel not ready: enter hostname + token — prompt not copied',4500); setTab('tunnel'); return null }
     if(choice!=='quick'){ showToast('⚠ No tunnel chosen yet — prompt not copied',4500); setTab('guide'); return null }
-    showToast('Starting Quick Tunnel… waiting for URL',8000)
-    try{ await cmd('start_quick_tunnel') }catch(e){ showToast('⚠ Could not start Quick Tunnel (cloudflared missing?) — prompt not copied',5000); setTab('tunnel'); return null }
+    showToast('Starting Quick Tunnel… (downloading cloudflared if needed) waiting for URL',30000)
+    try{ await cmd('start_quick_tunnel') }catch(e){ showToast('⚠ Could not start Quick Tunnel: '+errText(e)+' — prompt not copied',6000); setTab('tunnel'); return null }
     for(let i=0;i<30;i++){ await new Promise(r=>setTimeout(r,1000)); const st=await refresh(); if(st?.tunnel.url) return st.tunnel.url }
     showToast('⚠ Tunnel URL not ready yet — prompt not copied. Try again in a few seconds.',5000); setTab('tunnel'); return null
   }
   const chooseTunnel=async(choice:'quick'|'named'|'skip')=>{
     try{ await cmd('set_tunnel_choice',{choice}) }catch(e){ showToast(inDesktopApp()?errText(e):'Open the desktop app to save your choice'); return }
     await refresh()
-    if(choice==='quick'){ showToast('Try it: starting Quick Tunnel…',8000); try{ await cmd('start_quick_tunnel') }catch{ showToast('⚠ cloudflared not found — install it, then Start Quick Tunnel',5000) } setTab('agents') }
+    if(choice==='quick'){ showToast('Try it: starting Quick Tunnel… (downloading cloudflared if needed)',30000); try{ await cmd('start_quick_tunnel') }catch(e){ showToast('⚠ Could not start Quick Tunnel: '+errText(e),6000) } setTab('agents') }
     else if(choice==='named'){ setTab('tunnel') }
     else setTab('home')
   }
@@ -213,7 +213,7 @@ export default function App(){
             <p className="mt-1 text-xs leading-5 text-zinc-500">Stable URL for everyday use. Needs your domain on Cloudflare (free cc.cd / dpdns.org work).</p>
             <input value={hostname} onChange={e=>setHostname(e.target.value)} placeholder="Hostname e.g. cua.your-domain.com" className="mt-4 w-full rounded-full border border-zinc-700 bg-zinc-950 px-4 py-2.5 text-sm outline-none focus:border-orange-500"/>
             <input type="password" value={token} onChange={e=>setToken(e.target.value)} placeholder="Paste tunnel token (stored only here)" className="mt-3 w-full rounded-full border border-zinc-700 bg-zinc-950 px-4 py-2.5 text-sm outline-none focus:border-orange-500"/>
-            <Button variant="secondary" className="mt-3 w-full" onClick={()=>act(async()=>{await cmd('set_tunnel_choice',{choice:'named'});await cmd('save_named_tunnel',{token,hostname})},'Named tunnel saved — URL filled in')}>Save + start</Button>
+            <Button variant="secondary" className="mt-3 w-full" onClick={()=>{showToast('Starting Named Tunnel… (downloading cloudflared if needed)',30000);act(async()=>{await cmd('set_tunnel_choice',{choice:'named'});await cmd('save_named_tunnel',{token,hostname})},'Named tunnel saved — URL filled in')}}>Save + start</Button>
           </CardContent></Card>
         </div>
         {s.tunnel.url&&<Card><CardContent className="flex items-center justify-between gap-3"><div className="min-w-0"><div className="text-xs text-zinc-500">Current URL {s.tunnel.stable?'· stable':'· may change on restart'}</div><div className="truncate font-mono text-sm">{s.tunnel.url}</div></div>

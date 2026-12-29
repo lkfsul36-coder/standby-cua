@@ -190,15 +190,96 @@ fn set_tunnel_choice(choice: String) {
     cfg["tunnelChoice"] = json!(choice); cfg["firstRunDone"] = json!(true);
     write_json("config.json", &cfg); audit("tunnel-choice", &choice);
 }
+
+// cloudflared is NOT assumed installed: Ethan hit "cloudflared not
+// found" on a clean Windows PC. Find it beside the exe / in the app
+// data dir / on PATH, otherwise download the official Cloudflare
+// release into the app data dir automatically on tunnel start.
+fn cf_name() -> &'static str { if cfg!(target_os = "windows") { "cloudflared.exe" } else { "cloudflared" } }
+fn cf_works(path: &std::path::Path) -> bool {
+    if !path.is_file() { return false; }
+    let mut cmd = std::process::Command::new(path);
+    cmd.arg("--version").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    hide_console(&mut cmd);
+    cmd.status().map(|s| s.success()).unwrap_or(false)
+}
+fn cf_download_url() -> Result<String, String> {
+    let arch = if cfg!(target_arch = "aarch64") { "arm64" } else { "amd64" };
+    // No windows-arm64 asset upstream; amd64 runs under emulation.
+    let asset = if cfg!(target_os = "windows") { "cloudflared-windows-amd64.exe".to_string() }
+        else if cfg!(target_os = "macos") { format!("cloudflared-darwin-{arch}.tgz") }
+        else { format!("cloudflared-linux-{arch}") };
+    Ok(format!("https://github.com/cloudflare/cloudflared/releases/latest/download/{asset}"))
+}
+fn ensure_cloudflared() -> Result<PathBuf, String> {
+    // 1) Beside the exe (bundled/manual), 2) app data dir (downloaded
+    // earlier), 3) PATH.
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let p = dir.join(cf_name());
+            if cf_works(&p) { return Ok(p); }
+        }
+    }
+    let dest = home().join(cf_name());
+    if cf_works(&dest) { return Ok(dest); }
+    if let Some(paths) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&paths) {
+            let p = dir.join(cf_name());
+            if cf_works(&p) { return Ok(p); }
+        }
+    }
+    // 4) Download official release. curl.exe ships with Windows 10+;
+    // no console window (CREATE_NO_WINDOW via hide_console).
+    let _ = fs::create_dir_all(home());
+    let url = cf_download_url()?;
+    let tmp = home().join(format!(".cloudflared-download-{}", std::process::id()));
+    let _ = fs::remove_file(&tmp);
+    let curl = if cfg!(target_os = "windows") { "curl.exe" } else { "curl" };
+    let mut cmd = std::process::Command::new(curl);
+    cmd.args(["-L", "--fail", "--retry", "2", "-o"]).arg(&tmp).arg(&url)
+        .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    hide_console(&mut cmd);
+    let status = cmd.status().map_err(|e| format!("downloading cloudflared failed: {e}"))?;
+    if !status.success() {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("downloading cloudflared failed (curl exit {status}). Check your internet connection and try again."));
+    }
+    if cfg!(target_os = "macos") {
+        // Asset is a .tgz containing the cloudflared binary.
+        let mut tar = std::process::Command::new("tar");
+        tar.arg("-xzf").arg(&tmp).arg("-C").arg(home());
+        hide_console(&mut tar);
+        let st = tar.status().map_err(|e| format!("extracting cloudflared failed: {e}"))?;
+        let _ = fs::remove_file(&tmp);
+        if !st.success() { return Err("extracting cloudflared failed".into()); }
+    } else {
+        let size = fs::metadata(&tmp).map(|m| m.len()).unwrap_or(0);
+        if size < 1_000_000 {
+            let _ = fs::remove_file(&tmp);
+            return Err("downloading cloudflared failed (file too small). Check your internet connection and try again.".into());
+        }
+        let _ = fs::remove_file(&dest);
+        fs::rename(&tmp, &dest).map_err(|e| format!("saving cloudflared failed: {e}"))?;
+    }
+    #[cfg(unix)]
+    { use std::os::unix::fs::PermissionsExt; let _ = fs::set_permissions(&dest, fs::Permissions::from_mode(0o755)); }
+    if !cf_works(&dest) {
+        return Err("cloudflared was downloaded but did not run. Check antivirus/antimalware, then try again.".into());
+    }
+    audit("tunnel", "cloudflared downloaded automatically");
+    Ok(dest)
+}
+
 #[tauri::command]
-fn start_quick_tunnel() -> Result<(), String> {
+async fn start_quick_tunnel() -> Result<(), String> {
     // Capture cloudflared stderr and record the real trycloudflare URL
     // in tunnel.json so Copy prompt never contains a placeholder.
-    let mut cmd = std::process::Command::new("cloudflared");
+    let cf = ensure_cloudflared()?;
+    let mut cmd = std::process::Command::new(&cf);
     cmd.args(["tunnel", "--url", "http://127.0.0.1:18766"])
         .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped());
     hide_console(&mut cmd);
-    let mut child = cmd.spawn().map_err(|e| format!("cloudflared not found: {e}. Install cloudflared first."))?;
+    let mut child = cmd.spawn().map_err(|e| format!("starting cloudflared failed: {e}"))?;
     write_json("tunnel.json", &json!({"mode":"quick","url":null,"started":iso(now_s())}));
     if let Some(stderr) = child.stderr.take() {
         std::thread::spawn(move || {
@@ -217,7 +298,7 @@ fn start_quick_tunnel() -> Result<(), String> {
     Ok(())
 }
 #[tauri::command]
-fn save_named_tunnel(token: String, hostname: String) -> Result<(), String> {
+async fn save_named_tunnel(token: String, hostname: String) -> Result<(), String> {
     let token = token.trim().to_string();
     if token.is_empty() { return Err("paste the tunnel token first".into()); }
     let host = hostname.trim().trim_start_matches("https://").trim_start_matches("http://")
@@ -227,10 +308,11 @@ fn save_named_tunnel(token: String, hostname: String) -> Result<(), String> {
     }
     let _ = fs::create_dir_all(home());
     fs::write(home().join("token.txt"), &token).map_err(|e| e.to_string())?;
-    let mut cmd = std::process::Command::new("cloudflared");
+    let cf = ensure_cloudflared()?;
+    let mut cmd = std::process::Command::new(&cf);
     cmd.args(["tunnel", "run", "--token", &token]);
     hide_console(&mut cmd);
-    cmd.spawn().map_err(|e| format!("cloudflared not found: {e}"))?;
+    cmd.spawn().map_err(|e| format!("starting cloudflared failed: {e}"))?;
     write_json("tunnel.json", &json!({"mode":"named","url":format!("https://{host}"),"started":iso(now_s())}));
     audit("tunnel", "named started from GUI");
     Ok(())

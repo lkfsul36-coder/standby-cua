@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.7
+
+- Fix "cloudflared not found" on clean Windows PCs: the native app no longer assumes cloudflared is installed. On Quick/Named tunnel start it looks beside the exe, in the app data dir and on PATH, otherwise downloads the official Cloudflare cloudflared release automatically (hidden, no console window) into the app data dir and verifies it runs. Errors now show the real download/start failure instead of telling users to install cloudflared themselves.
+
 ## 0.3.6
 
 - Uninstaller cleanup fix: stops/deletes scheduled tasks and autostart entries first, kills native sidecar + legacy PowerShell watchdog/GUI/tray/tunnel processes (twice, so respawns die too), removes Start Menu/desktop/startup shortcuts and all legacy script/log files, then asks keep/delete settings + audit log (Q44; silent keeps). Native Tauri installer also removes the legacy PowerShell install on install (NSIS hooks), so the old watchdog can no longer pop up after upgrading.
