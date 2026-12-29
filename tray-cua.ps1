@@ -1,7 +1,7 @@
 # standby-cua tray icon: see locked/approved at a glance, revoke in one click.
 # Grey = server not reachable, Red = locked (standby), Green = approved session.
 # Revoke deletes the local approval file - the server locks immediately.
-# Run: powershell -NoProfile -ExecutionPolicy RemoteSigned -File tray-cua.ps1
+# Run hidden: wscript.exe launch-hidden.vbs tray
 param([int]$Port = 18766)
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $approveFile = Join-Path $PSScriptRoot 'approved-until-cua.txt'
@@ -30,12 +30,12 @@ $statusItem = $menu.Items.Add('standby-cua')
 $statusItem.Enabled = $false
 $guiItem = $menu.Items.Add('Open status GUI')
 $guiItem.Add_Click({
-  Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','RemoteSigned','-WindowStyle','Hidden','-File',(Join-Path $PSScriptRoot 'gui-cua.ps1')
+  Start-Process wscript.exe -ArgumentList ('"'+(Join-Path $PSScriptRoot 'launch-hidden.vbs')+'"'),'gui' -WindowStyle Hidden
 })
 $notify.Add_MouseClick({
   param($sender, $e)
   if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Left) {
-    Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','RemoteSigned','-WindowStyle','Hidden','-File',(Join-Path $PSScriptRoot 'gui-cua.ps1')
+    Start-Process wscript.exe -ArgumentList ('"'+(Join-Path $PSScriptRoot 'launch-hidden.vbs')+'"'),'gui' -WindowStyle Hidden
   }
 })
 $revokeItem = $menu.Items.Add('Revoke approval (lock now)')

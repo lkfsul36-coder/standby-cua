@@ -8,7 +8,7 @@ $script:guiMutex = New-Object System.Threading.Mutex($false, 'Local\standby-cua-
 if (-not $script:guiMutex.WaitOne(0)) { exit 0 }
 trap {
   try { "$(Get-Date -Format o) GUI ERROR: $($_.Exception.Message)`n$($_.ScriptStackTrace)" | Add-Content (Join-Path $PSScriptRoot 'gui-error.log') } catch {}
-  try { Add-Type -AssemblyName System.Windows.Forms; [void][System.Windows.Forms.MessageBox]::Show("standby-cua GUI error: $($_.Exception.Message)`nSee gui-error.log in the install folder.", 'standby-cua') } catch {}
+  # launcher (launch-hidden.vbs) shows the error message box
   exit 1
 }
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -378,12 +378,12 @@ NAMED TUNNEL + ACCESS（穩定，推薦）：
   Style-Input $tok
   $f.Controls.Add($tok)
   [void](New-Btn $f (L 'Start Quick Tunnel' '啟動 Quick Tunnel') 28 524 200 50 $true {
-    Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','RemoteSigned','-File',(Join-Path $PSScriptRoot 'setup-tunnel.ps1'),'-Mode','Quick'
+    Start-Process wscript.exe -ArgumentList ('"'+(Join-Path $PSScriptRoot 'launch-hidden.vbs')+'"'),'tunnel-quick' -WindowStyle Hidden
   } 'bg')
   [void](New-Btn $f (L 'Save + start named tunnel' '保存並啟動 Named Tunnel') 240 524 224 50 $false {
     if (-not $tok.Text.Trim()) { [void][System.Windows.Forms.MessageBox]::Show((L 'Paste the tunnel token first (step 3).' '請先貼上 tunnel token（步驟 3）。'),'standby-cua'); return }
     Set-Content $tokenFile $tok.Text.Trim() -Encoding ascii
-    Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','RemoteSigned','-File',(Join-Path $PSScriptRoot 'setup-tunnel.ps1'),'-Mode','InstallAutostart'
+    Start-Process wscript.exe -ArgumentList ('"'+(Join-Path $PSScriptRoot 'launch-hidden.vbs')+'"'),'tunnel-install' -WindowStyle Hidden
   } 'bg')
   [void](New-Btn $f (L 'Cloudflare dashboard' 'Cloudflare 控制台') 476 524 176 50 $false {
     Start-Process 'https://dash.cloudflare.com/'

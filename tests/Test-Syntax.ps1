@@ -23,3 +23,32 @@ Get-ChildItem $root -Filter *.ps1 -Recurse | ForEach-Object {
   } else { Write-Host "OK   $($_.Name)" }
 }
 if ($failed) { exit 1 }
+
+# No console windows: launchers must stay hidden (Ethan: cmd popups).
+# Fail if a .bat/.nsi/.wxs/build script reintroduces minimized cmd,
+# pause, or a visible PowerShell Start-Process.
+$scanFiles = @()
+$scanFiles += Get-ChildItem $root -Filter *.bat
+$scanFiles += Get-ChildItem (Join-Path $root 'installer') -Include *.nsi,*.wxs -Recurse
+$scanFiles += Get-Item (Join-Path $root 'build-portable.py')
+foreach ($f in $scanFiles) {
+  $text = Get-Content $f.FullName -Raw
+  if ($text -match 'start\s+/min|cmd\.exe\s+/c\s+start|(?m)^\s*pause\b') {
+    $failed = $true
+    Write-Host "FAIL $($f.Name): visible/minimized console launcher (use launch-hidden.vbs)"
+  }
+}
+Get-ChildItem $root -Filter *.ps1 | ForEach-Object {
+  foreach ($line in (Get-Content $_.FullName)) {
+    if ($line -match 'Start-Process\s+(powershell|cmd)' -and
+        $line -notmatch 'WindowStyle Hidden') {
+      $failed = $true
+      Write-Host "FAIL $($_.Name): Start-Process without -WindowStyle Hidden: $line"
+    }
+  }
+}
+if (-not (Test-Path (Join-Path $root 'launch-hidden.vbs'))) {
+  $failed = $true; Write-Host 'FAIL launch-hidden.vbs missing'
+}
+if ($failed) { exit 1 }
+Write-Host 'OK   hidden-launch checks'

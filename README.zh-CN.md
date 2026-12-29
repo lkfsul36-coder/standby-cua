@@ -8,9 +8,10 @@
 但在你在屏幕上批准（通知＋托盘图标＋声音，点击查看，默认**否**）或在聊天
 批准之前，看不到也控制不了任何东西。批准弹窗显示 agent 名称和用途，你选择
 时长：30 分钟、2 小时、8 小时或永久。批准后为完整非管理员权限；管理员
+Windows 上 standby-cua **不会弹出 cmd/控制台窗口**：服务器、GUI、托盘和 tunnel 都隐藏启动（`launch-hidden.vbs`），日志写到安装目录（`server.log`、`gui-error.log`、`tunnel.log`），只有启动失败才弹消息框。
 权限逐个目标、一次性，仍要过 UAC。
 
-当前版本 **v0.2.10**（beta，AI 辅助开发；Windows/macOS 实机测试待完成，
+当前版本 **v0.2.11**（beta，AI 辅助开发；Windows/macOS 实机测试待完成，
 Linux 已通过 protocol 测试）。**三个平台安装都不需要管理员权限。**
 
 ## 安装 → 配对 → 批准

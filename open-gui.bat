@@ -1,11 +1,6 @@
 @echo off
-rem standby-cua GUI launcher. STA is required for WinForms.
-rem Console stays minimized (not hidden) so errors are visible/logged.
-cd /d "%~dp0"
-title standby-cua GUI
-powershell -STA -NoProfile -ExecutionPolicy RemoteSigned -File "%~dp0gui-cua.ps1" >>"%~dp0gui-error.log" 2>&1
-if errorlevel 1 (
-  echo standby-cua GUI failed. See gui-error.log
-  start "" notepad "%~dp0gui-error.log"
-  pause
-)
+rem standby-cua GUI / first-run wizard.
+rem Hidden launcher: no console window; logs beside this file,
+rem message box only on error. Shortcuts/tasks call the .vbs directly.
+start "" /b wscript.exe "%~dp0launch-hidden.vbs" gui
+exit /b 0

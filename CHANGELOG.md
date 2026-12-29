@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.11
+- No console windows: server watchdog, GUI, tray and tunnel now
+  start hidden via `launch-hidden.vbs` (wscript, window style 0);
+  installer finish/start, logon tasks and Start Menu shortcuts call
+  it directly instead of `cmd /c start /min *.bat`. Output goes to
+  `server.log` / `gui-error.log` / `tray-error.log` / `tunnel.log`
+  beside the app; a message box appears only on failure. Approval
+  popups and overlay also launch `-STA -WindowStyle Hidden`.
+  Portable: double-click `start-portable.vbs`.
+- Tauri GUI (branch): note + `CREATE_NO_WINDOW` for cloudflared
+  child processes so no console flashes there either.
+
 ## 0.2.10
 - Windows GUI redesign: soft light/dark palette (no pure-black
   rectangle), logo header with status pill, rounded step cards

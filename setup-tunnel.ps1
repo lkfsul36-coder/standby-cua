@@ -74,7 +74,7 @@ function Start-Quick {
   Write-Host 'Copy the https://*.trycloudflare.com URL below into your agent.'
   Write-Host 'Agent: pair first in GUI (Add agent, 6-digit code), then header X-CUA-Token: <per-agent token>'
   Write-Host 'Reminder: agent still needs pairing token AND approval popup Yes.'
-  Write-Host 'URL is unstable and dies when this window closes. Ctrl+C to stop.'
+  Write-Host 'URL is unstable and dies when the tunnel stops (Stop standby-cua).'
   Write-Host 'For a stable URL use -Mode Named (own domain + Access).'
   Write-Host ''
   # Parse cloudflared output so the current URL is recorded/notified.
@@ -130,7 +130,7 @@ function Start-Named {
   $token = (Get-Content $tokenFile -Raw).Trim()
   if (-not $token) { throw 'token.txt is empty - see guide: run without token.txt' }
   Test-Health
-  Write-Host "Named tunnel -> http://127.0.0.1:$Port (Ctrl+C to stop)"
+  Write-Host "Named tunnel -> http://127.0.0.1:$Port"
   if ($Hostname) { Write-Host "Stable URL: https://$Hostname/mcp"; Save-TunnelState 'named' "https://$Hostname" } else { Save-TunnelState 'named' $null }
   & $cf tunnel run --token $token
 }
@@ -139,16 +139,12 @@ function Install-Autostart {
   $tokenFile = Join-Path $PSScriptRoot 'token.txt'
   if (-not (Test-Path $tokenFile)) { Show-NamedGuide; throw 'token.txt missing' }
   $cf = Get-Cloudflared
-  $runner = Join-Path $PSScriptRoot 'run-tunnel.bat'
-  @"
-@echo off
-rem standby-cua named tunnel (autostart). Token read from token.txt only.
-set /p TUNNELTOKEN=<"%~dp0token.txt"
-"$cf" tunnel run --token %TUNNELTOKEN%
-"@ | Set-Content -Encoding ASCII $runner
-  schtasks /Create /F /TN standby-cua-tunnel /SC ONLOGON /TR "cmd.exe /c start /min `"`" `"$runner`"" | Out-Null
-  Write-Host 'Autostart task standby-cua-tunnel created (ONLOGON). Starting now...'
-  Start-Process cmd.exe -ArgumentList "/c start /min `"`" `"$runner`""
+  # Hidden autostart: wscript launcher, no cmd/console window; the
+  # launcher reads token.txt and logs to tunnel.log.
+  $launcher = Join-Path $PSScriptRoot 'launch-hidden.vbs'
+  schtasks /Create /F /TN standby-cua-tunnel /SC ONLOGON /TR "wscript.exe `"$launcher`" tunnel-run" | Out-Null
+  Write-Host 'Autostart task standby-cua-tunnel created (ONLOGON, hidden). Starting now...'
+  Start-Process wscript.exe -ArgumentList ('"'+$launcher+'"'),'tunnel-run' -WindowStyle Hidden
   Start-Sleep 3
   Test-Health
 }

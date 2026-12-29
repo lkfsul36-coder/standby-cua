@@ -16,14 +16,14 @@ TOP = f"standby-cua-{VERSION}-portable"
 WIN_FILES = ["cua-server.ps1","native-win.ps1","gui-cua.ps1","overlay-cua.ps1","tray-cua.ps1",
  "approve-popup-cua.ps1","approve-admin-popup.ps1","approve-dangerous-popup.ps1",
  "setup-tunnel.ps1","run-cua.bat","open-gui.bat","stop-cua.bat","open-log.bat",
- "setup-tunnel.bat","LICENSE","VERSION","docs/TUNNEL-TUTORIAL.md",
+ "setup-tunnel.bat","launch-hidden.vbs","LICENSE","VERSION","docs/TUNNEL-TUTORIAL.md",
  "docs/AGENT-PROMPTS.md","assets/logo.ico","assets/logo.png","assets/logo.svg"]
 POSIX_FILES = ["cua-server.py","bridge.py","LICENSE","VERSION",
  "docs/TUNNEL-TUTORIAL.md","docs/AGENT-PROMPTS.md","assets/logo.png","assets/logo.svg"]
 
 WIN_README = f"""standby-cua {VERSION} portable (Windows) - no install needed
 1. Unzip anywhere (USB stick works). Keep the folder writable.
-2. Double-click start-portable.bat - GUI + server start, locked by default.
+2. Double-click start-portable.vbs - GUI + server start hidden (no\n   console window), locked by default.
 3. In the GUI: Add agent (6-digit pairing code), set up tunnel if needed.
 All config/state (agents.json, settings.json, audit log) stays in this
 folder. Nothing is installed, no admin rights, no autostart.
@@ -37,10 +37,16 @@ All config/state stays in ./data inside this folder (portable.txt marker).
 Nothing is installed, no sudo, no autostart. Delete folder to remove.
 """
 WIN_START = """@echo off
-rem standby-cua portable: GUI + server from this folder, no install.
-cd /d "%~dp0"
-start /min "" "%~dp0open-gui.bat"
-call "%~dp0run-cua.bat"
+rem standby-cua portable: GUI + server hidden, no install, no console.
+start "" /b wscript.exe "%~dp0launch-hidden.vbs" portable
+exit /b 0
+"""
+WIN_START_VBS = """' standby-cua portable: double-click me - GUI + server, no console window.
+Dim shell, fso, base
+Set shell = CreateObject("WScript.Shell")
+Set fso = CreateObject("Scripting.FileSystemObject")
+base = fso.GetParentFolderName(WScript.ScriptFullName)
+shell.Run "wscript.exe " & Chr(34) & base & "\\launch-hidden.vbs" & Chr(34) & " portable", 0, False
 """
 POSIX_RUN = """#!/bin/sh
 # standby-cua portable: config/state in ./data, no install, no sudo.
@@ -58,6 +64,7 @@ with zipfile.ZipFile(win, "w", zipfile.ZIP_DEFLATED) as z:
         p = ROOT / f
         if p.exists(): z.write(p, f"{TOP}/{f}")
     add_zip(z, "start-portable.bat", WIN_START)
+    add_zip(z, "start-portable.vbs", WIN_START_VBS)
     add_zip(z, "README-PORTABLE.txt", WIN_README)
     add_zip(z, "portable.txt", "portable: config stays in this folder\n")
 print(win, win.stat().st_size)

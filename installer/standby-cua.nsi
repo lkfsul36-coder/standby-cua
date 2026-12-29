@@ -10,14 +10,14 @@ RequestExecutionLevel user
 !include "nsDialogs.nsh"
 
 !define APPNAME "standby-cua"
-!define VERSION "0.2.10"
+!define VERSION "0.2.11"
 !define PUBLISHER "Ethanforyou"
 
 Name "${APPNAME}"
 OutFile "standby-cua-setup.exe"
 InstallDir "$LOCALAPPDATA\standby-cua"
 InstallDirRegKey HKCU "Software\${APPNAME}" "InstallDir"
-VIProductVersion "0.2.10.0"
+VIProductVersion "0.2.11.0"
 VIAddVersionKey "ProductName" "${APPNAME}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"
@@ -46,7 +46,7 @@ Page custom OptionsPageCreate OptionsPageLeave
 !insertmacro MUI_LANGUAGE "English"
 
 Function LaunchGui
-  Exec 'cmd.exe /c start /min "" "$INSTDIR\open-gui.bat"'
+  Exec 'wscript.exe "$INSTDIR\launch-hidden.vbs" gui'
 FunctionEnd
 
 Function .onInit
@@ -95,6 +95,7 @@ Section "Install"
   File "..\gui-cua.ps1"
   File "..\overlay-cua.ps1"
   File "..\open-gui.bat"
+  File "..\launch-hidden.vbs"
   File "..\README.md"
   File "..\LICENSE"
   File "..\SECURITY.md"
@@ -110,16 +111,16 @@ Section "Install"
   ; Autostart standby at logon (server watchdog only; the tunnel task is
   ; created later by the GUI first-run wizard / setup-tunnel, if wanted).
   ${If} $AutoStart == "1"
-    nsExec::ExecToLog 'schtasks /Create /F /TN "standby-cua" /SC ONLOGON /TR "cmd.exe /c start /min \"\" \"$INSTDIR\run-cua.bat\""'
-    ; Start now too (pairing mode until the GUI wizard pairs an agent)
-    Exec 'cmd.exe /c start /min "" "$INSTDIR\run-cua.bat"'
+    nsExec::ExecToLog 'schtasks /Create /F /TN "standby-cua" /SC ONLOGON /TR "wscript.exe \"$INSTDIR\launch-hidden.vbs\" server"'
+    ; Start now too, hidden (pairing mode until the GUI wizard pairs an agent)
+    Exec 'wscript.exe "$INSTDIR\launch-hidden.vbs" server'
   ${EndIf}
 
   CreateDirectory "$SMPROGRAMS\standby-cua"
-  CreateShortcut "$SMPROGRAMS\standby-cua\Start standby-cua.lnk" "$INSTDIR\run-cua.bat"
-  CreateShortcut "$SMPROGRAMS\standby-cua\standby-cua.lnk" "cmd.exe" '/c start /min "" "$INSTDIR\open-gui.bat"' "$INSTDIR\assets\logo.ico"
-  CreateShortcut "$SMPROGRAMS\standby-cua\Stop standby-cua.lnk" "$INSTDIR\stop-cua.bat"
-  CreateShortcut "$SMPROGRAMS\standby-cua\Open audit log.lnk" "$INSTDIR\open-log.bat"
+  CreateShortcut "$SMPROGRAMS\standby-cua\Start standby-cua.lnk" "wscript.exe" '"$INSTDIR\launch-hidden.vbs" server' "$INSTDIR\assets\logo.ico"
+  CreateShortcut "$SMPROGRAMS\standby-cua\standby-cua.lnk" "wscript.exe" '"$INSTDIR\launch-hidden.vbs" gui' "$INSTDIR\assets\logo.ico"
+  CreateShortcut "$SMPROGRAMS\standby-cua\Stop standby-cua.lnk" "wscript.exe" '"$INSTDIR\launch-hidden.vbs" stop' "$INSTDIR\assets\logo.ico"
+  CreateShortcut "$SMPROGRAMS\standby-cua\Open audit log.lnk" "wscript.exe" '"$INSTDIR\launch-hidden.vbs" open-log' "$INSTDIR\assets\logo.ico"
   CreateShortcut "$SMPROGRAMS\standby-cua\Uninstall.lnk" "$INSTDIR\Uninstall.exe"
 
   WriteRegStr HKCU "Software\${APPNAME}" "InstallDir" "$INSTDIR"
@@ -133,14 +134,14 @@ Section "Install"
   ; Open the GUI wizard now (single-instance mutex makes the finish-page
   ; checkbox launch a no-op duplicate). Silent installs stay silent.
   ${IfNot} ${Silent}
-    Exec 'cmd.exe /c start /min "" "$INSTDIR\open-gui.bat"'
+    Exec 'wscript.exe "$INSTDIR\launch-hidden.vbs" gui'
   ${EndIf}
 SectionEnd
 
 Section "Uninstall"
   nsExec::ExecToLog 'schtasks /Delete /F /TN "standby-cua"'
   nsExec::ExecToLog 'schtasks /Delete /F /TN "standby-cua-tunnel"'
-  nsExec::ExecToLog 'powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $$_.CommandLine -match ''cua-server|run-cua|cloudflared'' } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"'
+  nsExec::ExecToLog 'powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $$_.CommandLine -match ''cua-server|run-cua|launch-hidden|cloudflared'' } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"'
   RMDir /r "$SMPROGRAMS\standby-cua"
   ; Program files (always removed)
   Delete "$INSTDIR\cua-server.ps1"
@@ -159,6 +160,7 @@ Section "Uninstall"
   Delete "$INSTDIR\gui-cua.ps1"
   Delete "$INSTDIR\overlay-cua.ps1"
   Delete "$INSTDIR\open-gui.bat"
+  Delete "$INSTDIR\launch-hidden.vbs"
   Delete "$INSTDIR\README.md"
   Delete "$INSTDIR\LICENSE"
   Delete "$INSTDIR\SECURITY.md"

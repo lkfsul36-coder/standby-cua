@@ -8,7 +8,7 @@
 # consumes it and Start-Process -Verb RunAs (UAC still the owner). No standing admin.
 # Passwords: the owner types themselves. No Esc kill; chat stop -> session_revoke.
 $ErrorActionPreference = 'Stop'
-$Version = '0.2.10'
+$Version = '0.2.11'
 # Generic config 
 # Pairing mode (default): no token at install. GUI 'Add agent' shows a 6-digit
 # one-time code (10 min, 5 wrong attempts); agent POSTs /pair and receives its
@@ -215,7 +215,7 @@ $guideCommandFile = Join-Path $PSScriptRoot 'guide-command.json'
 $controlFile = Join-Path $PSScriptRoot 'control.json'
 $controlPidFile = Join-Path $PSScriptRoot 'control-overlay.pid'
 function Start-Overlay([string]$mode) {
-  $proc = Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','RemoteSigned','-File',(Join-Path $PSScriptRoot 'overlay-cua.ps1'),'-Mode',$mode -PassThru -WindowStyle Hidden
+  $proc = Start-Process powershell -ArgumentList '-STA','-NoProfile','-WindowStyle','Hidden','-ExecutionPolicy','RemoteSigned','-File',(Join-Path $PSScriptRoot 'overlay-cua.ps1'),'-Mode',$mode -PassThru -WindowStyle Hidden
   return $proc
 }
 function Ensure-ControlOverlay($agent) {
@@ -308,7 +308,7 @@ function Invoke-Tool($name,$a,$agent) {
       if ($purpose.Length -gt 300) { throw 'purpose cap 300' }
       $reqFile=Join-Path $PSScriptRoot 'approval-request.json'
       Write-JsonFile $reqFile @{ agentId=$agent.id; agentName=$agent.name; purpose=$purpose; requested=(Get-Date).ToUniversalTime().ToString('o') }
-      Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','RemoteSigned','-File',(Join-Path $PSScriptRoot 'approve-popup-cua.ps1')
+      Start-Process powershell -ArgumentList '-STA','-NoProfile','-WindowStyle','Hidden','-ExecutionPolicy','RemoteSigned','-File',(Join-Path $PSScriptRoot 'approve-popup-cua.ps1') -WindowStyle Hidden
       return @{ pending=$true; approved=(Test-AgentApproved $agent); note='popup on owner PC: choose Guide only or Control + duration (30m/2h/8h/forever), default No' } }
     'session_approve_chat' {
       # Owner approved in chat. duration_minutes: 30/120/480, or forever=true.
@@ -453,7 +453,7 @@ function Invoke-Tool($name,$a,$agent) {
         $cmdHash=Get-Sha256Hex $cmd
         Write-JsonFile $pendFile @{ agentId=$agent.id; agentName=$agent.name; command=$cmd; pattern=$dangerPat; hash=$cmdHash; requested=(Get-Date).ToUniversalTime().ToString('o') }
         Audit $name "DANGEROUS pending pattern=$dangerPat"
-        Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','RemoteSigned','-File',(Join-Path $PSScriptRoot 'approve-dangerous-popup.ps1')
+        Start-Process powershell -ArgumentList '-STA','-NoProfile','-WindowStyle','Hidden','-ExecutionPolicy','RemoteSigned','-File',(Join-Path $PSScriptRoot 'approve-dangerous-popup.ps1') -WindowStyle Hidden
         $deadline=(Get-Date).AddSeconds(90); $granted=$false
         while ((Get-Date) -lt $deadline) {
           Start-Sleep -Milliseconds 500
@@ -541,7 +541,7 @@ function Invoke-Tool($name,$a,$agent) {
         return @{ pending=$false; granted=$true; hash=$grant.hash; expires=$grant.expires; note='owner setting: this agent admin always allowed (revocable in settings); UAC still owner' } }
       ($pending | ConvertTo-Json -Compress) | Set-Content $adminPendingFile -Encoding utf8
       Audit $name ("$kind $target reason=$reason")
-      Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','RemoteSigned','-File',(Join-Path $PSScriptRoot 'approve-admin-popup.ps1')
+      Start-Process powershell -ArgumentList '-STA','-NoProfile','-WindowStyle','Hidden','-ExecutionPolicy','RemoteSigned','-File',(Join-Path $PSScriptRoot 'approve-admin-popup.ps1') -WindowStyle Hidden
       return @{ pending=$true; hash=$pending.hash; note='popup on the owner PC showing exact target+reason, default No; Yes = one-time 10min grant' } }
     'admin_approve_chat' { $kind=[string]$a.kind; $target=[string]$a.target; $reason=[string]$a.reason
       Assert-AdminTarget $kind $target
@@ -562,7 +562,7 @@ function Invoke-Tool($name,$a,$agent) {
       if ($kind -eq 'app') { Start-Process -FilePath $target -Verb RunAs }
       else { $tmpScript=Join-Path ([IO.Path]::GetTempPath()) ('standby-cua-admin-'+[guid]::NewGuid().ToString('N')+'.ps1')
         Set-Content -LiteralPath $tmpScript -Value $target -Encoding utf8
-        Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile','-ExecutionPolicy','RemoteSigned','-File',$tmpScript -Verb RunAs }
+        Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile','-WindowStyle','Hidden','-ExecutionPolicy','RemoteSigned','-File',$tmpScript -Verb RunAs -WindowStyle Hidden }
       return @{ ok=$true; kind=$kind; target=$target; note='UAC prompt still the owner; grant consumed (single use)' } }
     default { throw "unknown tool: $name" }
   }
