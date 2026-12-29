@@ -344,6 +344,18 @@ port directly and never publish your personal tunnel URL.
 
 If standby-cua saves you from port-forwarding or always-on remote access, a ⭐ helps other CGNAT/dorm-network users find it.
 
+## Code signing policy
+
+Free code signing provided by SignPath.io, certificate by SignPath Foundation.
+
+Windows installers (`standby-cua-setup.exe`, `standby-cua.msi`) are built
+from this repository by GitHub Actions. Signing is applied for via the
+SignPath Foundation free open-source program; until approval, releases are
+unsigned — verify the SHA256 on the release page before running.
+Team roles: Author/Reviewer/Approver — lkfsul36-coder (sole maintainer).
+Every signed release requires manual approval by the maintainer.
+Privacy: standby-cua collects no telemetry by default; see FAQ above.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
