@@ -59,6 +59,15 @@ Var StandbyDeleteSettings
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\standby-cua"
 !macroend
 
+!macro NSIS_HOOK_POSTINSTALL
+  ; In-app one-click update installs silently (/S) after the app exits:
+  ; relaunch the new version automatically. Interactive installs keep
+  ; the normal finish-page launch choice.
+  ${If} ${Silent}
+    Exec '"$INSTDIR\standby-cua.exe"'
+  ${EndIf}
+!macroend
+
 !macro NSIS_HOOK_PREUNINSTALL
   StrCpy $StandbyDeleteSettings "0"
   ${IfNot} ${Silent}

@@ -97,6 +97,8 @@ fn get_state() -> Value {
         let age = now_s() - pending_raw["requested"].as_str().and_then(parse_iso).unwrap_or(0);
         if age > 90 { write_json("approval-request.json", &json!({})); Value::Null } else { pending_raw }
     };
+    let telegram_configured = { let c=read_json("telegram.json",json!({})); !c["botToken"].as_str().unwrap_or("").is_empty() && !c["chatId"].as_str().unwrap_or("").is_empty() };
+    let update_status = read_json("update.json", json!({"status":"idle","progress":null,"message":null,"version":null}));
     json!({
         "version": env!("CARGO_PKG_VERSION"),
         "agents": list.iter().map(|a| json!({
@@ -117,7 +119,8 @@ fn get_state() -> Value {
         "firstRunDone": read_json("config.json", json!({}))["firstRunDone"] == true,
         "autoCheckUpdates": read_json("config.json", json!({}))["autoCheckUpdates"] != false,
         "soundNotifications": read_json("config.json", json!({}))["soundNotifications"] != false,
-        "telegramConfigured": { let c=read_json("telegram.json",json!({})); !c["botToken"].as_str().unwrap_or("").is_empty() && !c["chatId"].as_str().unwrap_or("").is_empty() },
+        "updateStatus": update_status,
+        "telegramConfigured": telegram_configured,
         "pending": if pending.is_null() || pending["agentId"].is_null() { Value::Null } else { pending },
     })
 }
@@ -428,10 +431,87 @@ fn set_telegram(bot_token: String, chat_id: String) -> Result<(), String> {
     write_json("telegram.json",&json!({"botToken":bot_token.trim(),"chatId":chat_id.trim()}));
     audit("telegram","configured in GUI"); Ok(())
 }
+fn set_update_status(status: &str, progress: Option<u64>, message: &str, version: &str) {
+    write_json("update.json", &json!({"status":status,"progress":progress,"message":message,"version":version}));
+}
+#[tauri::command]
+async fn install_update(app: tauri::AppHandle, url: String, version: String) -> Result<(), String> {
+    // One click in-app update (Ethan 2026-12-29): download the native
+    // installer here with progress, then install it directly and
+    // relaunch — no browser, no manual download/run. Only our own
+    // GitHub release native setup.exe is ever fetched or executed.
+    let ok = url.starts_with("https://github.com/lkfsul36-coder/standby-cua/releases/download/")
+        && url.ends_with("_x64-setup.exe") && !url.contains(char::is_whitespace);
+    if !ok { return Err("update URL not allowed".into()); }
+    #[cfg(not(target_os = "windows"))]
+    { let _ = &app; return Err("In-app update install is Windows-only for now; use the release page on this platform.".into()); }
+    #[cfg(target_os = "windows")]
+    {
+        let ver = version.clone();
+        let result = tauri::async_runtime::spawn_blocking(move || -> Result<PathBuf, String> {
+            let dir = std::env::temp_dir().join("standby-cua-update");
+            fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let file = dir.join(format!("standby-cua_{ver}_x64-setup.exe"));
+            set_update_status("downloading", Some(0), &format!("Downloading v{ver}…"), &ver);
+            let mut cmd = std::process::Command::new("curl.exe");
+            cmd.args(["-L", "--fail", "--progress-bar", "-o"])
+                .arg(&file).arg(&url)
+                .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped());
+            hide_console(&mut cmd);
+            let mut child = cmd.spawn().map_err(|e| format!("starting download failed: {e}"))?;
+            if let Some(err) = child.stderr.take() {
+                let mut reader = BufReader::new(err);
+                let mut buf = [0u8; 512]; let mut last = 0u64;
+                use std::io::Read;
+                loop {
+                    match reader.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => {
+                            let text = String::from_utf8_lossy(&buf[..n]);
+                            // curl progress bar ends each update with "NN.N%"
+                            for part in text.split('%') {
+                                if let Some(num) = part.rsplit(|c: char| !(c.is_ascii_digit() || c == '.')).next() {
+                                    if let Ok(v) = num.parse::<f64>() {
+                                        let pct = v.min(100.0) as u64;
+                                        if pct != last { last = pct;
+                                            set_update_status("downloading", Some(pct), &format!("Downloading v{ver}… {pct}%"), &ver); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let status = child.wait().map_err(|e| e.to_string())?;
+            if !status.success() { return Err(format!("download failed (curl exit {})", status.code().unwrap_or(-1))); }
+            let bytes = fs::read(&file).map_err(|e| e.to_string())?;
+            if bytes.len() < 1_000_000 || &bytes[..2] != b"MZ" {
+                return Err("downloaded file is not a valid installer".into());
+            }
+            audit("update", &format!("downloaded v{ver} installer ({} bytes), installing", bytes.len()));
+            Ok(file)
+        }).await.map_err(|e| e.to_string())?;
+        let file = match result {
+            Ok(f) => f,
+            Err(e) => { set_update_status("error", None, &e, &version); return Err(e); }
+        };
+        set_update_status("installing", Some(100),
+            &format!("Installing v{version}… standby-cua will close and reopen itself."), &version);
+        // Detached silent install after this app exits so files unlock;
+        // NSIS POSTINSTALL relaunches the app when silent (hooks.nsh).
+        let mut cmd = std::process::Command::new("cmd");
+        cmd.arg("/C").arg(format!("timeout /t 2 /nobreak >nul & \"{}\" /S", file.display()))
+            .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+        hide_console(&mut cmd);
+        cmd.spawn().map_err(|e| { set_update_status("error", None, &e.to_string(), &version); e.to_string() })?;
+        audit("update", &format!("installing v{version} silently, app exiting to update"));
+        std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_millis(800)); app.exit(0); });
+        Ok(())
+    }
+}
 #[tauri::command]
 fn open_update(url: String) -> Result<(), String> {
-    // Only ever open our own GitHub release pages/assets (Q20: prompt in
-    // GUI, user clicks to download/install; never silent install).
+    // Fallback only (release page); normal path is install_update.
     let ok = url.starts_with("https://github.com/lkfsul36-coder/standby-cua/releases/")
         && !url.contains(char::is_whitespace);
     if !ok { return Err("update URL not allowed".into()); }
@@ -670,7 +750,7 @@ pub fn run() {
             get_state, pair_code, decide_approval, lock_all, revoke_agent,
             remove_agent, rename_agent, set_mode, set_reduce_animations,
             set_tunnel_choice, start_quick_tunnel, save_named_tunnel, open_audit_log,
-            set_auto_check_updates, open_update, set_sound_notifications, set_telegram
+            set_auto_check_updates, open_update, install_update, set_sound_notifications, set_telegram
         ])
         .run(tauri::generate_context!())
         .expect("error while running standby-cua GUI");

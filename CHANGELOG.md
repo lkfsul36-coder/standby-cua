@@ -1,3 +1,6 @@
+## 0.3.16
+- One-click in-app update: Update now downloads the native installer inside the app with a progress bar, installs it directly (silent), and the app closes and reopens itself on the new version. No browser, no manual download/run. Only our own GitHub release native setup.exe is fetched/executed; download is size/MZ verified and audited; errors show in the banner with Retry.
+
 ## 0.3.15
 - Speed: screenshot image sent once as MCP image content (was duplicated base64 in text + structuredContent); defaults 1024px/q55; GDI+ startup + JPEG encoder cached; bilinear downscale; screen bounds cached; input tools return a verification screenshot by default (opt out return_screenshot=false), saving a round-trip; shorter click/key/poll delays; batched typing.
 - Orange AI cursor actually drawn now (arrow + ring following the real pointer at ~30fps, partial repaint) plus orange frame and agent/mode pill; overlay forced topmost/shown.

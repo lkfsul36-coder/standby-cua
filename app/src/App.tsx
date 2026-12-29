@@ -7,8 +7,8 @@ import { Switch } from '@/components/ui/switch'
 import { ShieldCheck, Lock, Download, RefreshCw, Unlock, Eye, MousePointer2, Plus, Trash2, Pencil, Copy, Check, Globe, Zap, Link2, Settings2, Users, Sparkles, X, Timer, ChevronRight } from 'lucide-react'
 
 type Agent={id:string;name:string;mode:string;approved:boolean;approvalMode:string;approvedUntil:string|null}
-type State={version:string;agents:Agent[];controller:string|null;tunnel:{mode:string;url:string|null;stable:boolean;status:string;message:string|null;progress:number|null};tunnelChoice:string|null;firstRunDone:boolean;reduceAnimations:boolean;pending:{agentId:string;agentName:string;purpose:string;requested:string}|null;queue:string[];autoCheckUpdates:boolean;soundNotifications:boolean;telegramConfigured:boolean}
-const demo:State={version:'0.3.15',agents:[{id:'1',name:'Muse',mode:'guide',approved:false,approvalMode:'none',approvedUntil:null}],controller:null,tunnel:{mode:'none',url:null,stable:false,status:'idle',message:null,progress:null},tunnelChoice:null,firstRunDone:false,reduceAnimations:false,pending:null,queue:[],autoCheckUpdates:true,soundNotifications:true,telegramConfigured:false}
+type State={version:string;agents:Agent[];controller:string|null;tunnel:{mode:string;url:string|null;stable:boolean;status:string;message:string|null;progress:number|null};tunnelChoice:string|null;firstRunDone:boolean;reduceAnimations:boolean;pending:{agentId:string;agentName:string;purpose:string;requested:string}|null;queue:string[];autoCheckUpdates:boolean;soundNotifications:boolean;telegramConfigured:boolean;updateStatus:{status:string;progress:number|null;message:string|null;version:string|null}}
+const demo:State={version:'0.3.16',agents:[{id:'1',name:'Muse',mode:'guide',approved:false,approvalMode:'none',approvedUntil:null}],controller:null,tunnel:{mode:'none',url:null,stable:false,status:'idle',message:null,progress:null},tunnelChoice:null,firstRunDone:false,reduceAnimations:false,pending:null,queue:[],autoCheckUpdates:true,soundNotifications:true,telegramConfigured:false,updateStatus:{status:'idle',progress:null,message:null,version:null}}
 // Tauri v2 injects __TAURI_INTERNALS__ into the desktop webview; a plain
 // browser preview has neither that nor isTauri(). Only the preview is
 // read-only — inside the desktop app, surface the real backend error
@@ -85,7 +85,7 @@ export default function App(){
   const copyMcpUrl=async()=>{ const url=await ensureTunnelUrl(); if(!url) return; await copyText(url+'/mcp','MCP URL') }
 
   // Auto check update on startup (GitHub releases). Q20: notify in GUI,
-  // one click opens the installer download — never silent install.
+  // one click downloads + installs directly in-app (no manual download).
   const checkUpdate=useCallback(async(manual=false)=>{
     if(manual) setUpdMsg('Checking…')
     try{
@@ -104,9 +104,11 @@ export default function App(){
     }catch(e){ if(manual) setUpdMsg('Update check failed: '+(e instanceof Error?e.message:String(e))) }
   },[s.version])
   useEffect(()=>{ if(live&&s.autoCheckUpdates&&!updChecked.current){ updChecked.current=true; checkUpdate() } },[live,s.autoCheckUpdates,checkUpdate])
-  const openUpdate=async()=>{ if(!update) return
-    try{ await cmd('open_update',{url:update.url}); showToast('Opening installer download — run it to update') }
-    catch{ window.open(update.url,'_blank') } }
+  const updBusy=s.updateStatus.status==='downloading'||s.updateStatus.status==='installing'
+  const openUpdate=async()=>{ if(!update||updBusy) return
+    // One click: download + install directly in-app, app reopens itself.
+    try{ showToast('Downloading update…',4000); await cmd('install_update',{url:update.url,version:update.version}) }
+    catch(e){ showToast('⚠ Update failed: '+errText(e),6000) } }
   const tunnelBusy=s.tunnel.status==='downloading'||s.tunnel.status==='starting'
   const controlling=s.agents.find(a=>a.id===s.controller)
   const approved=s.agents.filter(a=>a.approved)
@@ -122,9 +124,13 @@ export default function App(){
     <main className="mx-auto max-w-3xl px-6 pb-28 pt-8 space-y-5">
       {update&&<Card className="border-orange-500/60"><CardContent className="flex flex-wrap items-center justify-between gap-3">
         <div><div className="font-bold">Update available: v{update.version}</div>
-        <p className="text-xs text-zinc-500 mt-1">You are on v{s.version}. One click downloads the installer — nothing installs silently.</p></div>
-        <div className="flex gap-2"><Button onClick={openUpdate}><Download size={16}/> Download &amp; install</Button>
-        <Button variant="ghost" onClick={()=>setUpdate(null)}>Later</Button></div>
+        <p className="text-xs text-zinc-500 mt-1">You are on v{s.version}. One click updates right here — no manual download. The app closes and reopens itself.</p>
+        {(updBusy||s.updateStatus.status==='error')&&<div className="mt-3 min-w-64">
+          {updBusy&&<div className="h-3 overflow-hidden rounded-full bg-zinc-800"><div className="h-full rounded-full bg-orange-400 transition-all duration-300" style={{width:(s.updateStatus.progress??0)+'%'}}/></div>}
+          <div className={`mt-1.5 text-xs font-bold ${s.updateStatus.status==='error'?'text-red-400':'text-orange-300'}`}>{s.updateStatus.message}</div>
+        </div>}</div>
+        <div className="flex gap-2"><Button disabled={updBusy} onClick={openUpdate}><Download size={16}/> {s.updateStatus.status==='downloading'?`Downloading ${s.updateStatus.progress??0}%`:s.updateStatus.status==='installing'?'Installing…':s.updateStatus.status==='error'?'Retry update':'Update now'}</Button>
+        {!updBusy&&<Button variant="ghost" onClick={()=>setUpdate(null)}>Later</Button>}</div>
       </CardContent></Card>}
       {tab==='home'&&<>
         <section className="text-center py-6 slideup">
@@ -239,12 +245,12 @@ export default function App(){
         <Card><CardContent className="space-y-5">
           <div className="flex items-center justify-between gap-4"><div><div className="font-semibold">Reduce animations</div><p className="text-xs text-zinc-500 mt-1">Calmer popups and transitions.</p></div>
             <Switch checked={s.reduceAnimations} onCheckedChange={v=>{setS({...s,reduceAnimations:v});act(()=>cmd('set_reduce_animations',{on:v}))}}/></div>
-          <div className="flex items-center justify-between gap-4"><div><div className="font-semibold">Auto check for updates</div><p className="text-xs text-zinc-500 mt-1">On startup, check GitHub releases and notify here. Never installs silently.</p></div>
+          <div className="flex items-center justify-between gap-4"><div><div className="font-semibold">Auto check for updates</div><p className="text-xs text-zinc-500 mt-1">On startup, check GitHub releases and notify here. Updating is one click in-app — downloads and installs directly, no manual download.</p></div>
             <Switch checked={s.autoCheckUpdates} onCheckedChange={v=>{setS({...s,autoCheckUpdates:v});act(()=>cmd('set_auto_check_updates',{on:v}))}}/></div>
           <div className="flex items-center justify-between gap-4"><div><div className="font-semibold">Sound notifications</div><p className="text-xs text-zinc-500 mt-1">Sound + window pops to front when an agent asks for approval; sound when tunnel connects or fails. Tray icon colour shows status.</p></div>
             <Switch checked={s.soundNotifications} onCheckedChange={v=>{setS({...s,soundNotifications:v});act(()=>cmd('set_sound_notifications',{on:v}))}}/></div>
           <div className="flex items-center justify-between gap-4"><div><div className="font-semibold">Updates</div><p className="text-xs text-zinc-500 mt-1">{updMsg||('Current version v'+s.version)}</p></div>
-            {update?<Button size="sm" onClick={openUpdate}><Download size={14}/> v{update.version}</Button>:<Button size="sm" variant="secondary" onClick={()=>checkUpdate(true)}><RefreshCw size={14}/> Check now</Button>}</div>
+            {update?<Button size="sm" disabled={updBusy} onClick={openUpdate}><Download size={14}/> {updBusy?(s.updateStatus.message??'Updating…'):'Update to v'+update.version}</Button>:<Button size="sm" variant="secondary" onClick={()=>checkUpdate(true)}><RefreshCw size={14}/> Check now</Button>}</div>
           <div><div className="font-semibold">Telegram phone approval {s.telegramConfigured?'✓ configured':''}</div><p className="text-xs text-zinc-500 mt-1">Your own bot (@BotFather). Token stays on this PC only, never shown again. Only your chat ID can approve Guide/Control/Deny.</p>
             <div className="mt-2 flex flex-wrap gap-2"><input type="password" value={tgToken} onChange={e=>setTgToken(e.target.value)} placeholder="Bot token" className="rounded-xl bg-zinc-950 border border-zinc-800 px-3 py-2 text-sm"/><input value={tgChat} onChange={e=>setTgChat(e.target.value)} placeholder="Chat ID" className="rounded-xl bg-zinc-950 border border-zinc-800 px-3 py-2 text-sm"/>
             <Button size="sm" onClick={()=>act(()=>cmd('set_telegram',{botToken:tgToken,chatId:tgChat}),'Telegram saved — restart app to start polling')}>Save</Button>
