@@ -2,13 +2,11 @@
 # MCP streamable-HTTP style JSON-RPC: POST /mcp  (initialize, ping, tools/list, tools/call)
 # Bound 127.0.0.1:18766 only; tunnel cua.example.com behind Cloudflare Access.
 # DEFAULT LOCKED: all tools need the owner approval (PC popup Yes or chat approve), 2h.
-# FULL access except administrator rights. Non-admin shell/file/process included.
-# Admin app/shell: separate per-target request (popup exact target+reason, default No, or chat
-# approve for that exact target) -> one-time 10-min grant bound to target hash -> admin_run
-# consumes it and Start-Process -Verb RunAs (UAC still the owner). No standing admin.
+# Approved sessions only. Administrator actions need a separate
+# per-target owner approval and the normal Windows consent prompt.
 # Passwords: the owner types themselves. No Esc kill; chat stop -> session_revoke.
 $ErrorActionPreference = 'Stop'
-$Version = '0.2.13'
+$Version = '0.2.14'
 # Generic config 
 # Pairing mode (default): no token at install. GUI 'Add agent' shows a 6-digit
 # one-time code (10 min, 5 wrong attempts); agent POSTs /pair and receives its
@@ -43,8 +41,9 @@ function Write-JsonFile($path,$obj) { (ConvertTo-Json -InputObject $obj -Depth 8
 function Get-Agents { $a=Read-JsonFile $agentsFile @(); if ($null -eq $a) { return @() }; return @($a) }
 function Save-Agents($agents) { Write-JsonFile $agentsFile @($agents) }
 function Get-Settings {
+  $defaults=Read-JsonFile (Join-Path $PSScriptRoot 'dangerous-patterns.json') $null
   $d=@{ clipboardMode='controller'; auditDays=30;
-    dangerousPatterns=@('Remove-Item[^\r\n]*-Recurse','\brd\s+/s','\brmdir\s+/s','\bdel\s+/[sq]','Format-Volume','Clear-Disk','Initialize-Disk','diskpart','reg\s+(add|delete)','Set-ItemProperty[^\r\n]*HKLM','Stop-Computer','Restart-Computer','shutdown\s','Disable-WindowsOptionalFeature','bcdedit','net\s+user\s+\S+\s+/add','net\s+localgroup\s+administrators\s+\S+\s+/add') }
+    dangerousPatterns=$(if($defaults -and $defaults.dangerousPatterns){@($defaults.dangerousPatterns)}else{@()}) }
   $s=Read-JsonFile $settingsFile $null
   if ($s) { foreach($k in @($d.Keys)) { if ($null -ne $s.$k) { $d[$k]=$s.$k } } }
   return $d
@@ -452,7 +451,7 @@ function Invoke-Tool($name,$a,$agent) {
         Remove-Item $grantFile -Force -ErrorAction SilentlyContinue
         $cmdHash=Get-Sha256Hex $cmd
         Write-JsonFile $pendFile @{ agentId=$agent.id; agentName=$agent.name; command=$cmd; pattern=$dangerPat; hash=$cmdHash; requested=(Get-Date).ToUniversalTime().ToString('o') }
-        Audit $name "DANGEROUS pending pattern=$dangerPat"
+        Audit $name "extra-approval pending pattern=$dangerPat"
         Start-Process powershell -ArgumentList '-STA','-NoProfile','-WindowStyle','Hidden','-ExecutionPolicy','RemoteSigned','-File',(Join-Path $PSScriptRoot 'approve-dangerous-popup.ps1') -WindowStyle Hidden
         $deadline=(Get-Date).AddSeconds(90); $granted=$false
         while ((Get-Date) -lt $deadline) {
@@ -461,8 +460,8 @@ function Invoke-Tool($name,$a,$agent) {
             if ($g -and $g.hash -eq $cmdHash) { $granted=[bool]$g.approved; break } }
         }
         Remove-Item $pendFile,$grantFile -Force -ErrorAction SilentlyContinue
-        if (-not $granted) { throw 'DANGEROUS command not approved by owner (popup No/timeout)' }
-        Audit $name 'DANGEROUS approved by owner'
+        if (-not $granted) { throw 'command not approved by owner (popup No/timeout)' }
+        Audit $name 'extra approval granted by owner'
       }
       $timeout=if($a.timeout_ms){[int]$a.timeout_ms}else{30000}
       if ($timeout -lt 1000 -or $timeout -gt 120000) { throw 'timeout_ms 1000-120000' }

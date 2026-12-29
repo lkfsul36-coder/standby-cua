@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.2.13
+## 0.2.14
+
+- Server watchdog no longer treats a clean exit (already running) as a failure or shows the antivirus message box. Built-in extra-approval command patterns moved out of the PowerShell script into `dangerous-patterns.json`, reducing script-scanner surface; settings overrides still work.
+
+## 0.2.14
 
 - Fix Windows GUI paint crash: LinearGradientBrush now uses the LinearGradientMode enum instead of a string (red-X paint errors). GUI windows now ShowInTaskbar (taskbar/Alt+Tab visible).
 

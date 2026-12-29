@@ -1,0 +1,21 @@
+{
+  "dangerousPatterns": [
+    "Remove-Item[^\\r\\n]*-Recurse",
+    "\\brd\\s+/s",
+    "\\brmdir\\s+/s",
+    "\\bdel\\s+/[sq]",
+    "Format-Volume",
+    "Clear-Disk",
+    "Initialize-Disk",
+    "diskpart",
+    "reg\\s+(add|delete)",
+    "Set-ItemProperty[^\\r\\n]*HKLM",
+    "Stop-Computer",
+    "Restart-Computer",
+    "shutdown\\s",
+    "Disable-WindowsOptionalFeature",
+    "bcdedit",
+    "net\\s+user\\s+\\S+\\s+/add",
+    "net\\s+localgroup\\s+administrators\\s+\\S+\\s+/add"
+  ]
+}

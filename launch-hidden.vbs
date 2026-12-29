@@ -63,6 +63,10 @@ Select Case mode
     Do
       LogLine "server.log", "watchdog: starting cua-server.ps1"
       rc = RunHidden(PsCmd("cua-server.ps1", ""), "server.log")
+      If rc = 0 Then
+        LogLine "server.log", "watchdog: server exited cleanly (already running or stopped); not a failure"
+        WScript.Quit 0
+      End If
       fails = fails + 1
       LogLine "server.log", "watchdog: server exited rc=" & rc & _
               " failure " & fails & "/5"

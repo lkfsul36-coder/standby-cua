@@ -13,7 +13,7 @@ VERSION = (ROOT / "VERSION").read_text().strip()
 DIST = ROOT / "dist"; DIST.mkdir(exist_ok=True)
 TOP = f"standby-cua-{VERSION}-portable"
 
-WIN_FILES = ["cua-server.ps1","native-win.ps1","gui-cua.ps1","overlay-cua.ps1","tray-cua.ps1",
+WIN_FILES = ["cua-server.ps1","dangerous-patterns.json","native-win.ps1","gui-cua.ps1","overlay-cua.ps1","tray-cua.ps1",
  "approve-popup-cua.ps1","approve-admin-popup.ps1","approve-dangerous-popup.ps1",
  "setup-tunnel.ps1","run-cua.bat","open-gui.bat","stop-cua.bat","open-log.bat",
  "setup-tunnel.bat","launch-hidden.vbs","LICENSE","VERSION","docs/TUNNEL-TUTORIAL.md",
