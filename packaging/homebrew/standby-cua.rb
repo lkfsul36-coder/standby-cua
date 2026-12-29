@@ -4,7 +4,7 @@
 class StandbyCua < Formula
   desc "Approval-gated standby computer-use MCP (Guide/Control)"
   homepage "https://github.com/lkfsul36-coder/standby-cua"
-  url "https://github.com/lkfsul36-coder/standby-cua/archive/refs/tags/v0.2.3.tar.gz"
+  url "https://github.com/lkfsul36-coder/standby-cua/archive/refs/tags/v0.2.4.tar.gz"
   sha256 "REPLACE_WITH_TARBALL_SHA256"
   license "MIT"
   depends_on "python@3.12"

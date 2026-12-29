@@ -20,7 +20,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-VERSION = "0.2.3"
+VERSION = "0.2.4"
 URL = os.environ.get("STANDBY_CUA_URL", "http://127.0.0.1:18766/mcp")
 TOKEN = os.environ.get("STANDBY_CUA_TOKEN", "")
 
@@ -81,10 +81,17 @@ def handle(msg):
         result = {"protocolVersion": "2025-03-26",
                   "capabilities": {"tools": {}},
                   "serverInfo": {"name": "standby-cua", "version": VERSION},
-                  "instructions": ("Approval-gated standby computer-use. "
-                                   "Locked until the owner approves; this "
-                                   "stdio bridge forwards to the owner's "
-                                   "local standby-cua server.")}
+                  "instructions": ("Approval-gated standby computer-use for "
+                                   "Windows, Linux and macOS. Locked by "
+                                   "default: call session_status first, "
+                                   "then session_request and wait for the "
+                                   "owner to approve Guide (AI points, "
+                                   "owner clicks) or Control (full input, "
+                                   "shell and files). This stdio bridge "
+                                   "only forwards to the owner's local "
+                                   "standby-cua server; it cannot see or "
+                                   "control a desktop by itself. Revoke "
+                                   "with session_revoke when done.")}
     elif method == "ping":
         result = {}
     elif method == "tools/list":

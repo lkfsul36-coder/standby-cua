@@ -8,7 +8,7 @@
 # consumes it and Start-Process -Verb RunAs (UAC still the owner). No standing admin.
 # Passwords: the owner types themselves. No Esc kill; chat stop -> session_revoke.
 $ErrorActionPreference = 'Stop'
-$Version = '0.2.3'
+$Version = '0.2.4'
 # Generic config 
 # Pairing mode (default): no token at install. GUI 'Add agent' shows a 6-digit
 # one-time code (10 min, 5 wrong attempts); agent POSTs /pair and receives its
@@ -577,48 +577,2045 @@ function Invoke-Tool($name,$a,$agent) {
     default { throw "unknown tool: $name" }
   }
 }
-$Tools = @(
-  @{name='session_status';description='Approval status (no control)';inputSchema=@{type='object';properties=@{}}}
-  @{name='session_request';description='Popup on owner PC showing agent name+purpose, duration 30m/2h/8h/forever, default No';inputSchema=@{type='object';properties=@{purpose=@{type='string'}}}}
-  @{name='session_approve_chat';description='Owner approved in chat; duration_minutes 30/120/480 or forever=true';inputSchema=@{type='object';properties=@{duration_minutes=@{type='integer'};forever=@{type='boolean'};mode=@{type='string'}}}}
-  @{name='session_revoke';description='Lock immediately';inputSchema=@{type='object';properties=@{}}}
-  @{name='guide_show';description='On-screen guide (remote, approval-gated): AI points, owner clicks. title + steps=[{x,y,w,h,label,action click|copy|paste|drag|type|look,why,dangerous,until_key}]; orange frame+orange AI cursor, ring/box+label, step card with Help/Do this step/Next/Close; step auto-completes on owner click in box; dangerous steps locked. Requires approval like screenshot';inputSchema=@{type='object';properties=@{title=@{type='string'};steps=@{type='array';items=@{type='object';properties=@{x=@{type='integer'};y=@{type='integer'};w=@{type='integer'};h=@{type='integer'};label=@{type='string'};action=@{type='string'};why=@{type='string'};dangerous=@{type='boolean'};until_key=@{type='string'}};required=@('x','y','w','h')}}};required=@('steps')}}
-  @{name='guide_next';description='Advance guide to next step';inputSchema=@{type='object';properties=@{}}}
-  @{name='guide_close';description='Close guide overlay';inputSchema=@{type='object';properties=@{}}}
-  @{name='guide_status';description='Guide progress index/total/status (help_requested when owner presses Help)';inputSchema=@{type='object';properties=@{}}}
-  @{name='screen_info';description='Virtual screen + monitors';inputSchema=@{type='object';properties=@{}}}
-  @{name='screenshot';description='JPEG screenshot full/region; scale, quality(default70), max_width(default1280); action tools accept return_screenshot(default true) and coord_space norm1000|pixel';inputSchema=@{type='object';properties=@{x=@{type='integer'};y=@{type='integer'};w=@{type='integer'};h=@{type='integer'};scale=@{type='number'}}}}
-  @{name='window_screenshot';description='Screenshot one window by hwnd';inputSchema=@{type='object';properties=@{hwnd=@{type='integer'};scale=@{type='number'}};required=@('hwnd')}}
-  @{name='cursor_pos';description='Cursor position';inputSchema=@{type='object';properties=@{}}}
-  @{name='mouse_move';description='Move mouse';inputSchema=@{type='object';properties=@{x=@{type='integer'};y=@{type='integer'}};required=@('x','y')}}
-  @{name='click';description='Click left/right/middle, optional double, optional x/y';inputSchema=@{type='object';properties=@{x=@{type='integer'};y=@{type='integer'};button=@{type='string'};double=@{type='boolean'}}}}
-  @{name='drag';description='Drag x1y1 to x2y2';inputSchema=@{type='object';properties=@{x1=@{type='integer'};y1=@{type='integer'};x2=@{type='integer'};y2=@{type='integer'}};required=@('x1','y1','x2','y2')}}
-  @{name='scroll';description='Scroll amount notches (+up/-down)';inputSchema=@{type='object';properties=@{amount=@{type='integer'};x=@{type='integer'};y=@{type='integer'}};required=@('amount')}}
-  @{name='type_text';description='Type unicode text (cap 2000)';inputSchema=@{type='object';properties=@{text=@{type='string'}};required=@('text')}}
-  @{name='key_press';description='Press one key e.g. enter/esc/a/f5';inputSchema=@{type='object';properties=@{key=@{type='string'}};required=@('key')}}
-  @{name='hotkey';description='Hotkey e.g. [ctrl,c]';inputSchema=@{type='object';properties=@{keys=@{type='array';items=@{type='string'}}};required=@('keys')}}
-  @{name='wait';description='Wait ms (max 30000)';inputSchema=@{type='object';properties=@{ms=@{type='integer'}};required=@('ms')}}
-  @{name='window_list';description='Visible windows title/process/hwnd/bounds';inputSchema=@{type='object';properties=@{}}}
-  @{name='window_focus';description='Focus window by hwnd';inputSchema=@{type='object';properties=@{hwnd=@{type='integer'}};required=@('hwnd')}}
-  @{name='uia_tree';description='UI Automation tree of foreground window (depth<=6)';inputSchema=@{type='object';properties=@{depth=@{type='integer'}}}}
-  @{name='uia_invoke';description='Invoke/click UIA element by exact name in foreground window';inputSchema=@{type='object';properties=@{name=@{type='string'}};required=@('name')}}
-  @{name='clipboard_get';description='Get clipboard text';inputSchema=@{type='object';properties=@{}}}
-  @{name='clipboard_set';description='Set clipboard text (cap 10000)';inputSchema=@{type='object';properties=@{text=@{type='string'}};required=@('text')}}
-  @{name='batch_actions';description='Sequence of tools in ONE call, screenshot at end (return_screenshot default true)';inputSchema=@{type='object';properties=@{actions=@{type='array'};return_screenshot=@{type='boolean'}};required=@('actions')}}
-  @{name='wait_for_text';description='Poll UIA for exact name in foreground window, server-side';inputSchema=@{type='object';properties=@{text=@{type='string'};timeout_ms=@{type='integer'}};required=@('text')}}
-  @{name='wait_for_window';description='Poll for window title containing text, server-side';inputSchema=@{type='object';properties=@{title=@{type='string'};timeout_ms=@{type='integer'}};required=@('title')}}
-  @{name='open_app';description='Open absolute path app (approval-gated, audited, no shell)';inputSchema=@{type='object';properties=@{path=@{type='string'}};required=@('path')}}
-  @{name='shell_run';description='NON-ADMIN PowerShell command; dangerous patterns need extra owner approval (scrollable approve-all popup) unless per-agent dont-ask-again; timeout_ms cap 120000, output cap 20000, audited; elevation (RunAs/sudo) blocked - use admin flow';inputSchema=@{type='object';properties=@{command=@{type='string'};timeout_ms=@{type='integer'};cwd=@{type='string'}};required=@('command')}}
-  @{name='file_list';description='List directory (max 500)';inputSchema=@{type='object';properties=@{path=@{type='string'}};required=@('path')}}
-  @{name='file_read';description='Read text file (max_bytes cap 1000000, binary refused)';inputSchema=@{type='object';properties=@{path=@{type='string'};max_bytes=@{type='integer'}};required=@('path')}}
-  @{name='file_write';description='Write/append text file (cap 1000000); Windows/Program Files blocked - admin flow';inputSchema=@{type='object';properties=@{path=@{type='string'};content=@{type='string'};append=@{type='boolean'};create_parent=@{type='boolean'}};required=@('path','content')}}
-  @{name='file_delete';description='Delete to Recycle Bin (permanent=true for permanent, audited); system dirs blocked';inputSchema=@{type='object';properties=@{path=@{type='string'};permanent=@{type='boolean'}};required=@('path')}}
-  @{name='process_list';description='Processes by memory (max 500)';inputSchema=@{type='object';properties=@{}}}
-  @{name='process_kill';description='Kill non-admin process by pid; critical system processes refused';inputSchema=@{type='object';properties=@{pid=@{type='integer'}};required=@('pid')}}
-  @{name='admin_request';description='Request ONE-TIME admin for exact app path or shell command: popup shows target+reason, default No; Yes=10min single-use grant bound to hash';inputSchema=@{type='object';properties=@{kind=@{type='string';enum=@('app','shell')};target=@{type='string'};reason=@{type='string'}};required=@('kind','target','reason')}}
-  @{name='admin_approve_chat';description='the owner approved THIS exact admin target in chat; call with kind+target+hash from admin_request';inputSchema=@{type='object';properties=@{kind=@{type='string'};target=@{type='string'};hash=@{type='string'};reason=@{type='string'}};required=@('kind','target','hash')}}
-  @{name='admin_run';description='Consume one-time grant, Start-Process -Verb RunAs (UAC still the owner); no standing admin';inputSchema=@{type='object';properties=@{kind=@{type='string'};target=@{type='string'}};required=@('kind','target')}}
-)
+# Tool definitions: identical JSON to cua-server.py tool_defs() (shared with
+# bridge.py/Glama). Rich descriptions/schemas/annotations/outputSchema for
+# agent tool selection; regenerate from tool_defs() when editing.
+$Tools = @'
+[
+ {
+  "name": "session_status",
+  "title": "Check approval status",
+  "description": "Report whether this agent is currently approved, its mode (guide = AI points and owner clicks, control = full input/shell/files), platform, desktop-controller queue and tunnel state. Use first in every session and whenever a call returns LOCKED, to decide between session_request and proceeding. Read-only, no approval needed, never changes state; do not use it to request approval (that is session_request). Returns {approved, agent, mode, platform, controller, queue, tunnel}. Example: {} -> {\"approved\": false, \"mode\": \"control\", ...}.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Check approval status",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "approved": {
+     "type": "boolean",
+     "description": "Whether the owner has approved this agent and approval has not expired."
+    },
+    "agent": {
+     "type": "string",
+     "description": "This agent's paired name."
+    },
+    "mode": {
+     "type": "string",
+     "description": "Approval mode: guide or control.",
+     "enum": [
+      "guide",
+      "control"
+     ]
+    },
+    "controller": {
+     "type": "string",
+     "description": "Id of the agent currently allowed desktop input, or null."
+    },
+    "queue": {
+     "type": "array",
+     "description": "Agent ids waiting for desktop control, first-come first-served.",
+     "items": {
+      "type": "string"
+     }
+    },
+    "tunnel": {
+     "type": "object",
+     "description": "Tunnel mode/url info; the Quick Tunnel URL may change on restart."
+    }
+   },
+   "required": [
+    "approved",
+    "agent",
+    "mode"
+   ]
+  }
+ },
+ {
+  "name": "session_request",
+  "title": "Request owner approval",
+  "description": "Ask the owner to approve this agent: shows an on-screen popup with the agent name and purpose, where the owner picks Guide-only or Control plus a duration (30m/2h/8h/forever); default is No and timeout means No. Use when session_status shows approved=false and the owner is at the machine; do not call repeatedly or to extend a live approval. Side effect: interrupts the owner with a popup and audit-logs the decision; grants nothing until the owner clicks Yes. Returns {pending, approved, note} or {pending:false, approved:true, duration, mode}. Example: {\"purpose\": \"organise Downloads folder\"}.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "purpose": {
+     "type": "string",
+     "description": "Short plain-language reason shown to the owner in the popup, e.g. 'fix the printer settings'. Max 300 characters; be specific, the owner decides from this text.",
+     "maxLength": 300,
+     "examples": [
+      "organise the Downloads folder"
+     ]
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Request owner approval",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "pending": {
+     "type": "boolean",
+     "description": "True if the popup is shown / no dialog was available and approval is still outstanding."
+    },
+    "approved": {
+     "type": "boolean",
+     "description": "Whether this agent is approved after the request."
+    },
+    "note": {
+     "type": "string",
+     "description": "Human-readable next step, e.g. owner said No or approve in chat."
+    },
+    "mode": {
+     "type": "string",
+     "description": "Granted mode when approved: guide or control.",
+     "enum": [
+      "guide",
+      "control"
+     ]
+    }
+   }
+  }
+ },
+ {
+  "name": "session_approve_chat",
+  "title": "Record chat approval",
+  "description": "Record an approval the owner already gave in chat (outside this server), granting this agent guide or control mode for 30/120/480 minutes or forever. Use only after the owner explicitly approved in the conversation, quoting their chosen duration/mode; never call it to approve yourself or as a substitute for session_request when the owner is present. Side effect: unlocks tools for this agent and audit-logs a chat approval; revocable any time via session_revoke or the GUI. Returns {approved:true, forever, mode}. Example: {\"duration_minutes\": 120, \"mode\": \"guide\"}.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "duration_minutes": {
+     "type": "integer",
+     "description": "Approval length in minutes; only 30, 120 or 480 are accepted (default 120). Ignored when forever=true.",
+     "enum": [
+      30,
+      120,
+      480
+     ],
+     "default": 120
+    },
+    "forever": {
+     "type": "boolean",
+     "description": "True for a permanent trusted approval until the owner revokes it in settings (default false). Only use if the owner explicitly chose forever.",
+     "default": false
+    },
+    "mode": {
+     "type": "string",
+     "description": "guide = AI points, owner clicks, input/shell/file-write blocked; control = full access. Defaults to the agent's current mode.",
+     "enum": [
+      "guide",
+      "control"
+     ]
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Record chat approval",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "approved": {
+     "type": "boolean",
+     "description": "Always true on success."
+    },
+    "forever": {
+     "type": "boolean",
+     "description": "Whether the approval is permanent."
+    },
+    "mode": {
+     "type": "string",
+     "description": "Granted mode: guide or control.",
+     "enum": [
+      "guide",
+      "control"
+     ]
+    }
+   },
+   "required": [
+    "approved",
+    "mode"
+   ]
+  }
+ },
+ {
+  "name": "session_revoke",
+  "title": "Revoke approval and lock",
+  "description": "Immediately revoke this agent's approval and lock the desktop (orange frame/cursor disappear, queued control is released). Use when the task is finished, the owner says stop, or anything looks wrong; it is the safe exit and needs no approval itself. Side effect: all non-session tools return LOCKED until a new approval; does not unpair the agent or delete its token. Idempotent: revoking twice is harmless. Returns {approved:false}. Example: {}.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Revoke approval and lock",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "approved": {
+     "type": "boolean",
+     "description": "Always false after revoking."
+    }
+   },
+   "required": [
+    "approved"
+   ]
+  }
+ },
+ {
+  "name": "screen_info",
+  "title": "Get screen size and monitors",
+  "description": "Return the virtual-screen bounds and each monitor's rectangle so coordinates for screenshot/click/guide_show are correct, including negative origins on multi-monitor Windows. Use once before the first coordinate-based action and after display changes; not a substitute for screenshot (it shows no pixels). Read-only; requires approval (allowed in guide mode). Returns {x, y, width, height, monitors:[{x,y,width,height,primary}]}. Example: {} -> {\"width\": 1920, \"height\": 1080, ...}.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Get screen size and monitors",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "x": {
+     "type": "integer",
+     "description": "Virtual-screen left edge in pixels."
+    },
+    "y": {
+     "type": "integer",
+     "description": "Virtual-screen top edge in pixels."
+    },
+    "width": {
+     "type": "integer",
+     "description": "Virtual-screen width in pixels."
+    },
+    "height": {
+     "type": "integer",
+     "description": "Virtual-screen height in pixels."
+    },
+    "monitors": {
+     "type": "array",
+     "description": "Per-monitor rectangles with primary flag.",
+     "items": {
+      "type": "object"
+     }
+    }
+   },
+   "required": [
+    "width",
+    "height"
+   ]
+  }
+ },
+ {
+  "name": "guide_show",
+  "title": "Show on-screen guide steps",
+  "description": "Show a step-by-step on-screen guide: the AI points with a coloured box, label, orange AI cursor and step card, and the owner clicks themselves (click = blue, copy = green, paste = yellow, drag = orange, type = purple, look = grey). Use in guide mode, or in control mode when the owner should perform sensitive steps personally; do not use for actions you are approved to do directly (click/type_text are faster). Safety: requires approval like screenshot, never clicks by itself except a single owner-pressed 'Do this step', and steps marked dangerous can never be auto-clicked. Poll guide_status for progress/help requests. Returns {ok, guide_id, total, index, status}. Example: {\"title\":\"Save the file\",\"steps\":[{\"x\":100,\"y\":50,\"w\":80,\"h\":30,\"label\":\"Click Save\",\"action\":\"click\",\"why\":\"writes the document\"}]}.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "title": {
+     "type": "string",
+     "description": "Short guide title shown on the step card, e.g. 'Connect the printer'."
+    },
+    "steps": {
+     "type": "array",
+     "description": "Ordered steps shown one at a time. Coordinates are pixels from screenshot/screen_info; keep boxes tight around the target control.",
+     "minItems": 1,
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "x": {
+        "type": "integer",
+        "description": "Left edge of the highlight box in pixels."
+       },
+       "y": {
+        "type": "integer",
+        "description": "Top edge of the highlight box in pixels."
+       },
+       "w": {
+        "type": "integer",
+        "description": "Highlight box width in pixels; must be > 0.",
+        "minimum": 1
+       },
+       "h": {
+        "type": "integer",
+        "description": "Highlight box height in pixels; must be > 0.",
+        "minimum": 1
+       },
+       "label": {
+        "type": "string",
+        "description": "Instruction shown to the owner, e.g. 'Click Save'."
+       },
+       "action": {
+        "type": "string",
+        "description": "What the owner does: click, copy, paste, drag, type or look (sets the box colour).",
+        "enum": [
+         "click",
+         "copy",
+         "paste",
+         "drag",
+         "type",
+         "look"
+        ],
+        "default": "click"
+       },
+       "why": {
+        "type": "string",
+        "description": "Optional one-line reason shown under the label, e.g. 'so the file is not lost'."
+       },
+       "dangerous": {
+        "type": "boolean",
+        "description": "True for destructive/irreversible steps: 'Do this step' is disabled and only the owner can click (default false).",
+        "default": false
+       },
+       "until_key": {
+        "type": "string",
+        "description": "Optional key name (e.g. 'enter') that also completes this step when the owner presses it."
+       }
+      },
+      "required": [
+       "x",
+       "y",
+       "w",
+       "h"
+      ]
+     }
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "steps"
+   ]
+  },
+  "annotations": {
+   "title": "Show on-screen guide steps",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "ok": {
+     "type": "boolean",
+     "description": "True when the guide overlay is showing."
+    },
+    "guide_id": {
+     "type": "string",
+     "description": "Id of this guide instance."
+    },
+    "total": {
+     "type": "integer",
+     "description": "Number of steps."
+    },
+    "index": {
+     "type": "integer",
+     "description": "Current step index, 0-based."
+    },
+    "status": {
+     "type": "string",
+     "description": "showing, done, closed or help_requested."
+    }
+   }
+  }
+ },
+ {
+  "name": "guide_next",
+  "title": "Advance guide to next step",
+  "description": "Advance the active guide to the next step, or finish it after the last step. Use when the owner says they did the step but auto-detection missed it, or to skip a step; do not use to rush the owner past a dangerous step they have not confirmed. Side effect: changes only the overlay, never clicks anything. Requires approval. Returns {ok, index, total, status} where status becomes done at the end. Example: {}.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Advance guide to next step",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "ok": {
+     "type": "boolean",
+     "description": "True when advanced."
+    },
+    "index": {
+     "type": "integer",
+     "description": "New current step index, 0-based."
+    },
+    "total": {
+     "type": "integer",
+     "description": "Number of steps."
+    },
+    "status": {
+     "type": "string",
+     "description": "showing or done."
+    }
+   }
+  }
+ },
+ {
+  "name": "guide_close",
+  "title": "Close the guide overlay",
+  "description": "Close the active guide overlay and remove its box, cursor and step card. Use when the owner asks to stop, the task changed, or before showing a replacement guide. Side effect: overlay only, no desktop input; safe and idempotent (closing with no guide active is fine). Requires approval. Returns {ok, status}. Example: {}.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Close the guide overlay",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "ok": {
+     "type": "boolean",
+     "description": "True when closed."
+    },
+    "status": {
+     "type": "string",
+     "description": "closed or unknown."
+    }
+   }
+  }
+ },
+ {
+  "name": "guide_status",
+  "title": "Check guide progress",
+  "description": "Report guide progress: whether a guide is active, current step index/total, and status (showing, done, closed, or help_requested when the owner pressed Help on a step). Use to poll after guide_show instead of guessing, and react to help_requested by explaining or re-guiding that step. Read-only; requires approval (allowed in guide mode). Returns {active, index, total, status, guide_id}. Example: {} -> {\"active\": true, \"index\": 1, \"total\": 3, \"status\": \"showing\"}.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Check guide progress",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "active": {
+     "type": "boolean",
+     "description": "Whether a guide is currently showing."
+    },
+    "index": {
+     "type": "integer",
+     "description": "Current step index, 0-based."
+    },
+    "total": {
+     "type": "integer",
+     "description": "Number of steps."
+    },
+    "status": {
+     "type": "string",
+     "description": "showing, done, closed, help_requested or unknown."
+    }
+   }
+  }
+ },
+ {
+  "name": "screenshot",
+  "title": "Take a screenshot",
+  "description": "Capture a JPEG screenshot of the full virtual screen or one rectangular region, returned as base64 image content. Use to see the desktop before acting and to verify results; prefer a tight region (x/y/w/h) or window_screenshot to save tokens, and uia_tree on Windows when you need exact control names instead of pixels. Privacy: requires approval (allowed in guide mode) and shows whatever is on screen, so do not capture more than the task needs. Returns image/jpeg content plus {mime}. Example: {\"x\":0,\"y\":0,\"w\":1280,\"h\":720} for the top-left region; {} for full screen.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "x": {
+     "type": "integer",
+     "description": "Region left edge in pixels; omit x/y/w/h for the full screen."
+    },
+    "y": {
+     "type": "integer",
+     "description": "Region top edge in pixels."
+    },
+    "w": {
+     "type": "integer",
+     "description": "Region width in pixels; must be > 0 when given.",
+     "minimum": 1
+    },
+    "h": {
+     "type": "integer",
+     "description": "Region height in pixels; must be > 0 when given.",
+     "minimum": 1
+    },
+    "scale": {
+     "type": "number",
+     "description": "Windows only: resize factor 0.1-2.0 applied to the capture (default: fit max_width). Ignored on Linux/macOS.",
+     "minimum": 0.1,
+     "maximum": 2
+    },
+    "quality": {
+     "type": "integer",
+     "description": "Windows only: JPEG quality 1-100 (default 70). Ignored on Linux/macOS.",
+     "minimum": 1,
+     "maximum": 100,
+     "default": 70
+    },
+    "max_width": {
+     "type": "integer",
+     "description": "Windows only: downscale so width is at most this many pixels (default 1280). Ignored on Linux/macOS.",
+     "minimum": 1,
+     "default": 1280
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Take a screenshot",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "mime": {
+     "type": "string",
+     "description": "Image MIME type, image/jpeg."
+    },
+    "image": {
+     "type": "string",
+     "description": "Base64 JPEG data (also delivered as image content)."
+    }
+   }
+  }
+ },
+ {
+  "name": "window_screenshot",
+  "title": "Screenshot one window",
+  "description": "Capture a JPEG screenshot of a single window identified by its hwnd from window_list. Use when one app matters and a full screenshot would waste tokens or expose unrelated windows; use screenshot for regions/menus/popups outside that window. Not available on macOS (use screenshot region there). Privacy: requires approval (allowed in guide mode). Returns image/jpeg content plus {mime, window}. Example: {\"hwnd\": 123456}.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "hwnd": {
+     "type": "integer",
+     "description": "Window handle id from window_list (hwnd field). Handles are only valid for the current desktop session; re-list windows if this fails."
+    },
+    "scale": {
+     "type": "number",
+     "description": "Windows only: resize factor 0.1-2.0 (default: fit max_width).",
+     "minimum": 0.1,
+     "maximum": 2
+    },
+    "quality": {
+     "type": "integer",
+     "description": "Windows only: JPEG quality 1-100 (default 70).",
+     "minimum": 1,
+     "maximum": 100,
+     "default": 70
+    },
+    "max_width": {
+     "type": "integer",
+     "description": "Windows only: downscale to at most this width in pixels (default 1280).",
+     "minimum": 1,
+     "default": 1280
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "hwnd"
+   ]
+  },
+  "annotations": {
+   "title": "Screenshot one window",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "mime": {
+     "type": "string",
+     "description": "Image MIME type, image/jpeg."
+    },
+    "window": {
+     "type": "object",
+     "description": "The captured window's title/process/bounds."
+    }
+   }
+  }
+ },
+ {
+  "name": "cursor_pos",
+  "title": "Get cursor position",
+  "description": "Return the current mouse cursor position in pixels. Use to confirm where the pointer ended up after mouse_move/drag, or to avoid fighting the owner for the mouse; screenshot is better when you need visual context. Read-only; requires approval (allowed in guide mode). Not available on macOS. Returns {x, y}. Example: {} -> {\"x\": 640, \"y\": 360}.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Get cursor position",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "x": {
+     "type": "integer",
+     "description": "Cursor x in pixels."
+    },
+    "y": {
+     "type": "integer",
+     "description": "Cursor y in pixels."
+    }
+   },
+   "required": [
+    "x",
+    "y"
+   ]
+  }
+ },
+ {
+  "name": "mouse_move",
+  "title": "Move the mouse cursor",
+  "description": "Move the mouse cursor to pixel coordinates without clicking, e.g. to hover a menu or position before scroll. Use click with x/y instead when the goal is a click. Control mode only, requires approval and desktop-controller turn (another agent controlling returns QUEUED); the orange AI cursor/frame shows while controlling. Returns {ok:true}. Example: {\"x\": 640, \"y\": 360}.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "x": {
+     "type": "integer",
+     "description": "Horizontal pixel coordinate in the virtual screen (origin top-left; may be negative on multi-monitor Windows). Get bounds from screen_info first."
+    },
+    "y": {
+     "type": "integer",
+     "description": "Vertical pixel coordinate in the virtual screen (origin top-left; may be negative on multi-monitor Windows). Get bounds from screen_info first."
+    },
+    "coord_space": {
+     "type": "string",
+     "description": "Coordinate space for x/y fields on Windows: 'pixel' (default) or 'norm1000' (0-1000 scaled to the virtual screen). Ignored on Linux/macOS, which always use pixels.",
+     "enum": [
+      "pixel",
+      "norm1000"
+     ],
+     "default": "pixel"
+    },
+    "return_screenshot": {
+     "type": "boolean",
+     "description": "Windows only: append a JPEG screenshot after the action so you can verify the result (default true). Set false to save tokens when chaining actions; ignored on Linux/macOS.",
+     "default": true
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "x",
+    "y"
+   ]
+  },
+  "annotations": {
+   "title": "Move the mouse cursor",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "ok": {
+     "type": "boolean",
+     "description": "True when the action completed."
+    }
+   },
+   "required": [
+    "ok"
+   ]
+  }
+ },
+ {
+  "name": "click",
+  "title": "Click the mouse",
+  "description": "Click left/right/middle mouse button, optionally moving to x/y first and optionally double-clicking. Use for buttons, links and selecting items after locating them with screenshot or uia_tree; use uia_invoke on Windows for named controls when coordinates are unreliable, and guide_show when the owner should click. Control mode only, requires approval and controller turn; a click can trigger destructive actions in the target app, so verify the target first. Returns {ok, button, double}. Example: {\"x\": 640, \"y\": 360, \"button\": \"left\"} or {\"x\": 200, \"y\": 100, \"double\": true} to open a file.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "x": {
+     "type": "integer",
+     "description": "Click x in pixels; omit both x and y to click at the current cursor position."
+    },
+    "y": {
+     "type": "integer",
+     "description": "Click y in pixels; omit both x and y to click at the current cursor position."
+    },
+    "button": {
+     "type": "string",
+     "description": "Mouse button to click (default left). Middle click is unavailable on macOS.",
+     "enum": [
+      "left",
+      "right",
+      "middle"
+     ],
+     "default": "left"
+    },
+    "double": {
+     "type": "boolean",
+     "description": "True for a double-click, e.g. opening files/icons (default false).",
+     "default": false
+    },
+    "coord_space": {
+     "type": "string",
+     "description": "Coordinate space for x/y fields on Windows: 'pixel' (default) or 'norm1000' (0-1000 scaled to the virtual screen). Ignored on Linux/macOS, which always use pixels.",
+     "enum": [
+      "pixel",
+      "norm1000"
+     ],
+     "default": "pixel"
+    },
+    "return_screenshot": {
+     "type": "boolean",
+     "description": "Windows only: append a JPEG screenshot after the action so you can verify the result (default true). Set false to save tokens when chaining actions; ignored on Linux/macOS.",
+     "default": true
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Click the mouse",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "ok": {
+     "type": "boolean",
+     "description": "True when the click was sent."
+    },
+    "button": {
+     "type": "string",
+     "description": "Button clicked.",
+     "enum": [
+      "left",
+      "right",
+      "middle"
+     ]
+    },
+    "double": {
+     "type": "boolean",
+     "description": "Whether it was a double-click."
+    }
+   },
+   "required": [
+    "ok"
+   ]
+  }
+ },
+ {
+  "name": "drag",
+  "title": "Drag with the mouse",
+  "description": "Press the left mouse button at (x1,y1), move to (x2,y2) and release: drag files, sliders, selections and window edges. Use click for simple activation and scroll for page scrolling. Control mode only, requires approval and controller turn; dropping can move/delete items in the target app, so screenshot before and after. Returns {ok:true}. Example: {\"x1\": 100, \"y1\": 200, \"x2\": 400, \"y2\": 200}.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "x1": {
+     "type": "integer",
+     "description": "Drag start x in pixels."
+    },
+    "y1": {
+     "type": "integer",
+     "description": "Drag start y in pixels."
+    },
+    "x2": {
+     "type": "integer",
+     "description": "Drag end x in pixels."
+    },
+    "y2": {
+     "type": "integer",
+     "description": "Drag end y in pixels."
+    },
+    "coord_space": {
+     "type": "string",
+     "description": "Coordinate space for x/y fields on Windows: 'pixel' (default) or 'norm1000' (0-1000 scaled to the virtual screen). Ignored on Linux/macOS, which always use pixels.",
+     "enum": [
+      "pixel",
+      "norm1000"
+     ],
+     "default": "pixel"
+    },
+    "return_screenshot": {
+     "type": "boolean",
+     "description": "Windows only: append a JPEG screenshot after the action so you can verify the result (default true). Set false to save tokens when chaining actions; ignored on Linux/macOS.",
+     "default": true
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "x1",
+    "y1",
+    "x2",
+    "y2"
+   ]
+  },
+  "annotations": {
+   "title": "Drag with the mouse",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "ok": {
+     "type": "boolean",
+     "description": "True when the action completed."
+    }
+   },
+   "required": [
+    "ok"
+   ]
+  }
+ },
+ {
+  "name": "scroll",
+  "title": "Scroll the mouse wheel",
+  "description": "Scroll the mouse wheel by a number of notches at the cursor or at x/y: positive scrolls up, negative down. Use to reveal off-screen content before screenshot; use key_press pageup/pagedown where wheel scrolling does not work (and on macOS, where scroll is unsupported). Control mode only, requires approval and controller turn. Returns {ok:true}. Example: {\"amount\": -5, \"x\": 640, \"y\": 400} scrolls down 5 notches over that point.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "amount": {
+     "type": "integer",
+     "description": "Wheel notches: positive = up, negative = down, e.g. -5. Must be non-zero."
+    },
+    "x": {
+     "type": "integer",
+     "description": "Optional x to hover before scrolling; omit to scroll at the current cursor."
+    },
+    "y": {
+     "type": "integer",
+     "description": "Optional y to hover before scrolling."
+    },
+    "coord_space": {
+     "type": "string",
+     "description": "Coordinate space for x/y fields on Windows: 'pixel' (default) or 'norm1000' (0-1000 scaled to the virtual screen). Ignored on Linux/macOS, which always use pixels.",
+     "enum": [
+      "pixel",
+      "norm1000"
+     ],
+     "default": "pixel"
+    },
+    "return_screenshot": {
+     "type": "boolean",
+     "description": "Windows only: append a JPEG screenshot after the action so you can verify the result (default true). Set false to save tokens when chaining actions; ignored on Linux/macOS.",
+     "default": true
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "amount"
+   ]
+  },
+  "annotations": {
+   "title": "Scroll the mouse wheel",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "ok": {
+     "type": "boolean",
+     "description": "True when the action completed."
+    }
+   },
+   "required": [
+    "ok"
+   ]
+  }
+ },
+ {
+  "name": "type_text",
+  "title": "Type text",
+  "description": "Type Unicode text into the focused control as keystrokes (max 2000 characters per call). Use for form fields, documents and search boxes after click/window_focus puts focus in the right place; use clipboard_set + hotkey ctrl+v for long text, and shell_run/file_write for file contents instead of typing them. Control mode only, requires approval and controller turn; text goes to whatever has focus, so verify focus first and never type passwords the owner has not provided for this task. Audit-logged by length only. Returns {ok:true}. Example: {\"text\": \"hello world\"}.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "text": {
+     "type": "string",
+     "description": "Exact text to type, including punctuation and newlines. Max 2000 characters.",
+     "maxLength": 2000,
+     "examples": [
+      "hello world"
+     ]
+    },
+    "return_screenshot": {
+     "type": "boolean",
+     "description": "Windows only: append a JPEG screenshot after the action so you can verify the result (default true). Set false to save tokens when chaining actions; ignored on Linux/macOS.",
+     "default": true
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "text"
+   ]
+  },
+  "annotations": {
+   "title": "Type text",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "ok": {
+     "type": "boolean",
+     "description": "True when the action completed."
+    }
+   },
+   "required": [
+    "ok"
+   ]
+  }
+ },
+ {
+  "name": "key_press",
+  "title": "Press one key",
+  "description": "Press and release a single key such as enter, esc, tab, space, arrows, f5 or a single character. Use for confirming dialogs, navigation and shortcuts that are one key; use hotkey for modifier combinations and type_text for strings. Control mode only, requires approval and controller turn; enter/esc can confirm or cancel dialogs, so screenshot first when unsure. Returns {ok:true}. Example: {\"key\": \"enter\"}.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "key": {
+     "type": "string",
+     "description": "Key name, case-insensitive: enter, esc, tab, space, backspace, delete, up/down/left/right, home, end, pageup, pagedown, f1-f12, or one character like 'a'.",
+     "examples": [
+      "enter",
+      "esc",
+      "f5"
+     ]
+    },
+    "return_screenshot": {
+     "type": "boolean",
+     "description": "Windows only: append a JPEG screenshot after the action so you can verify the result (default true). Set false to save tokens when chaining actions; ignored on Linux/macOS.",
+     "default": true
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "key"
+   ]
+  },
+  "annotations": {
+   "title": "Press one key",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "ok": {
+     "type": "boolean",
+     "description": "True when the action completed."
+    }
+   },
+   "required": [
+    "ok"
+   ]
+  }
+ },
+ {
+  "name": "hotkey",
+  "title": "Press a key combination",
+  "description": "Press a modifier key combination such as Ctrl+C, Ctrl+V, Alt+Tab or Cmd+S (win maps to Super/Command). Use for app shortcuts; use key_press for a single key and type_text for literal text. Control mode only, requires approval and controller turn; combinations like Ctrl+W/Alt+F4 close things, so check focus first. Returns {ok:true}. Example: {\"keys\": [\"ctrl\", \"c\"]} copies the selection.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "keys": {
+     "type": "array",
+     "description": "Keys pressed together: modifiers (ctrl, alt, shift, cmd/win) plus exactly one main key, 1-5 items total.",
+     "minItems": 1,
+     "maxItems": 5,
+     "items": {
+      "type": "string"
+     },
+     "examples": [
+      [
+       "ctrl",
+       "c"
+      ]
+     ]
+    },
+    "return_screenshot": {
+     "type": "boolean",
+     "description": "Windows only: append a JPEG screenshot after the action so you can verify the result (default true). Set false to save tokens when chaining actions; ignored on Linux/macOS.",
+     "default": true
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "keys"
+   ]
+  },
+  "annotations": {
+   "title": "Press a key combination",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "ok": {
+     "type": "boolean",
+     "description": "True when the action completed."
+    }
+   },
+   "required": [
+    "ok"
+   ]
+  }
+ },
+ {
+  "name": "wait",
+  "title": "Wait",
+  "description": "Pause for a number of milliseconds (max 30000) to let an app load, an animation finish or a dialog appear. Prefer wait_for_window/wait_for_text when waiting for a specific thing, since they return as soon as it appears; use wait only for fixed short delays. No desktop side effect; requires approval (allowed in guide mode). Returns {ok:true} after the delay. Example: {\"ms\": 1500}.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "ms": {
+     "type": "integer",
+     "description": "Delay in milliseconds, 0-30000.",
+     "minimum": 0,
+     "maximum": 30000,
+     "examples": [
+      1500
+     ]
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "ms"
+   ]
+  },
+  "annotations": {
+   "title": "Wait",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "ok": {
+     "type": "boolean",
+     "description": "True when the action completed."
+    }
+   },
+   "required": [
+    "ok"
+   ]
+  }
+ },
+ {
+  "name": "window_list",
+  "title": "List open windows",
+  "description": "List visible windows (Windows/Linux) or running apps (macOS) with title, process, hwnd and bounds. Use to find the hwnd for window_focus/window_screenshot and to check whether an app is already open before open_app. Read-only; requires approval (allowed in guide mode). Returns {windows:[{hwnd,title,process,x,y,w,h}]}. Example: {} -> {\"windows\": [{\"hwnd\": 123456, \"title\": \"Notepad\", ...}]}.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "List open windows",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "windows": {
+     "type": "array",
+     "description": "Visible windows/apps with hwnd, title, process and bounds.",
+     "items": {
+      "type": "object"
+     }
+    }
+   },
+   "required": [
+    "windows"
+   ]
+  }
+ },
+ {
+  "name": "window_focus",
+  "title": "Focus a window",
+  "description": "Bring the window with the given hwnd (from window_list) to the foreground and give it keyboard focus. Use before type_text/key_press/hotkey so input lands in the right app; on macOS this is unsupported, use open_app with the app path instead. Control mode only, requires approval and controller turn. Returns {ok:true}, or an error if the window no longer exists (re-list windows). Example: {\"hwnd\": 123456}.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "hwnd": {
+     "type": "integer",
+     "description": "Window handle id from window_list (hwnd field). Handles are only valid for the current desktop session; re-list windows if this fails."
+    },
+    "return_screenshot": {
+     "type": "boolean",
+     "description": "Windows only: append a JPEG screenshot after the action so you can verify the result (default true). Set false to save tokens when chaining actions; ignored on Linux/macOS.",
+     "default": true
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "hwnd"
+   ]
+  },
+  "annotations": {
+   "title": "Focus a window",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "ok": {
+     "type": "boolean",
+     "description": "True when the action completed."
+    }
+   },
+   "required": [
+    "ok"
+   ]
+  }
+ },
+ {
+  "name": "uia_tree",
+  "title": "Inspect UI Automation tree (Windows)",
+  "description": "Windows only: return the UI Automation element tree of the foreground window (names, control types, bounds) up to a depth. Use to find exact control names for uia_invoke/wait_for_text when screenshot coordinates are ambiguous; on Linux/macOS it returns an unsupported error, use screenshot + coordinates there. Read-only; requires approval. Returns a nested {name, type, bounds, children} tree. Example: {\"depth\": 4}.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "depth": {
+     "type": "integer",
+     "description": "Maximum tree depth, 1-6 (default 4). Deeper is slower and noisier.",
+     "minimum": 1,
+     "maximum": 6,
+     "default": 4
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Inspect UI Automation tree (Windows)",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "name": {
+     "type": "string",
+     "description": "Foreground window / root element name."
+    },
+    "children": {
+     "type": "array",
+     "description": "Child UI elements, nested.",
+     "items": {
+      "type": "object"
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "uia_invoke",
+  "title": "Invoke a UI element by name (Windows)",
+  "description": "Windows only: invoke (activate) the UI Automation element with the exact name in the foreground window, falling back to clicking its centre. Use for named buttons/menu items from uia_tree when pixel coordinates may shift; use click for unnamed/canvas UI. Control mode only, requires approval and controller turn; invoking can trigger destructive actions, so confirm the element name first. On Linux/macOS returns unsupported. Returns {ok, via: invoke|click}. Example: {\"name\": \"Save\"}.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "name": {
+     "type": "string",
+     "description": "Exact accessible name of the element, as shown by uia_tree, e.g. 'Save'. Case-sensitive.",
+     "examples": [
+      "Save"
+     ]
+    },
+    "return_screenshot": {
+     "type": "boolean",
+     "description": "Windows only: append a JPEG screenshot after the action so you can verify the result (default true). Set false to save tokens when chaining actions; ignored on Linux/macOS.",
+     "default": true
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "name"
+   ]
+  },
+  "annotations": {
+   "title": "Invoke a UI element by name (Windows)",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "ok": {
+     "type": "boolean",
+     "description": "True when invoked."
+    },
+    "via": {
+     "type": "string",
+     "description": "invoke (UIA pattern) or click (centre-click fallback).",
+     "enum": [
+      "invoke",
+      "click"
+     ]
+    }
+   },
+   "required": [
+    "ok"
+   ]
+  }
+ },
+ {
+  "name": "clipboard_get",
+  "title": "Read clipboard text",
+  "description": "Return the current clipboard text. Use after hotkey ctrl+c to read a selection, or to check what the owner copied for you; do not use it to snoop unrelated clipboard contents. Privacy: requires approval, control mode, and by owner setting usually only the controlling agent may read it; contents may be sensitive and are not audit-logged. Returns {text}. Example: {} -> {\"text\": \"copied text\"}.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Read clipboard text",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "text": {
+     "type": "string",
+     "description": "Clipboard text, empty string if none/non-text."
+    }
+   },
+   "required": [
+    "text"
+   ]
+  }
+ },
+ {
+  "name": "clipboard_set",
+  "title": "Set clipboard text",
+  "description": "Replace the clipboard contents with text (max 10000 characters), typically followed by hotkey ctrl+v to paste. Use for long or exact text that type_text would mangle; remember it overwrites whatever the owner had copied. Control mode only, requires approval and controller turn, subject to the owner's clipboard setting. Returns {ok:true}. Example: {\"text\": \"https://example.com\"}.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "text": {
+     "type": "string",
+     "description": "Text to place on the clipboard. Max 10000 characters.",
+     "maxLength": 10000
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "text"
+   ]
+  },
+  "annotations": {
+   "title": "Set clipboard text",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "ok": {
+     "type": "boolean",
+     "description": "True when the action completed."
+    }
+   },
+   "required": [
+    "ok"
+   ]
+  }
+ },
+ {
+  "name": "batch_actions",
+  "title": "Run a sequence of actions",
+  "description": "Run 1-50 tool calls in order in one request (e.g. click, type_text, key_press) and return all results, with a final screenshot on Windows. Use for predictable multi-step input to save round-trips; use single calls when each step depends on seeing the previous result. Safety: every action is checked as if called directly (approval, guide mode, controller turn); session, guide_show, admin and nested batch_actions are refused inside a batch, and a failure stops the sequence. Returns {results:[...]} in action order. Example: {\"actions\":[{\"tool\":\"click\",\"arguments\":{\"x\":100,\"y\":50}},{\"tool\":\"type_text\",\"arguments\":{\"text\":\"hi\"}}]}.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "actions": {
+     "type": "array",
+     "description": "Ordered actions, each {tool, arguments} using this server's tool names. 1-50 items.",
+     "minItems": 1,
+     "maxItems": 50,
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "tool": {
+        "type": "string",
+        "description": "Tool name to call, e.g. click. Session/admin/guide_show/batch_actions are not allowed."
+       },
+       "arguments": {
+        "type": "object",
+        "description": "Arguments object for that tool, same schema as a direct call."
+       }
+      },
+      "required": [
+       "tool"
+      ]
+     }
+    },
+    "return_screenshot": {
+     "type": "boolean",
+     "description": "Windows only: append a screenshot after the last action (default true).",
+     "default": true
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "actions"
+   ]
+  },
+  "annotations": {
+   "title": "Run a sequence of actions",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "results": {
+     "type": "array",
+     "description": "Per-action results in order.",
+     "items": {
+      "type": "object"
+     }
+    }
+   },
+   "required": [
+    "results"
+   ]
+  }
+ },
+ {
+  "name": "wait_for_text",
+  "title": "Wait for UI text (Windows)",
+  "description": "Windows only: poll the foreground window's UI Automation tree until an element with the exact name appears or the timeout expires. Use after opening a dialog/menu instead of a fixed wait; use wait_for_window for new windows and screenshot polling on Linux/macOS (unsupported there). Read-only; requires approval. Returns {found, name} or {found:false} on timeout (not an error). Example: {\"text\": \"Save\", \"timeout_ms\": 5000}.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "text": {
+     "type": "string",
+     "description": "Exact accessible element name to wait for, e.g. 'Save'.",
+     "examples": [
+      "Save"
+     ]
+    },
+    "timeout_ms": {
+     "type": "integer",
+     "description": "Maximum time to wait in milliseconds before giving up (default 10000, capped at 60000).",
+     "minimum": 0,
+     "maximum": 60000,
+     "default": 10000
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "text"
+   ]
+  },
+  "annotations": {
+   "title": "Wait for UI text (Windows)",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "found": {
+     "type": "boolean",
+     "description": "Whether the element appeared before timeout."
+    }
+   },
+   "required": [
+    "found"
+   ]
+  }
+ },
+ {
+  "name": "wait_for_window",
+  "title": "Wait for a window title",
+  "description": "Poll the window list until a window whose title contains the given text appears or the timeout expires. Use after open_app or an action that opens a dialog, instead of a fixed wait; use wait_for_text (Windows) for controls inside a window. Read-only; requires approval. Returns {found:true, window} or {found:false} on timeout (not an error). Example: {\"title\": \"Notepad\", \"timeout_ms\": 10000}.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "title": {
+     "type": "string",
+     "description": "Case-insensitive substring of the window title, e.g. 'Notepad'.",
+     "examples": [
+      "Notepad"
+     ]
+    },
+    "timeout_ms": {
+     "type": "integer",
+     "description": "Maximum time to wait in milliseconds before giving up (default 10000, capped at 60000).",
+     "minimum": 0,
+     "maximum": 60000,
+     "default": 10000
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "title"
+   ]
+  },
+  "annotations": {
+   "title": "Wait for a window title",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "found": {
+     "type": "boolean",
+     "description": "Whether a matching window appeared before timeout."
+    },
+    "window": {
+     "type": "object",
+     "description": "The matched window (hwnd/title/process/bounds) when found."
+    }
+   },
+   "required": [
+    "found"
+   ]
+  }
+ },
+ {
+  "name": "open_app",
+  "title": "Open an app or file",
+  "description": "Open an application or file by absolute path with the OS default handler (no shell involved), e.g. launching Notepad or a document. Use window_list first to avoid duplicate instances, and shell_run when you need command-line arguments or output. Control mode only, requires approval and controller turn; audit-logged; opening executables runs code as the owner (non-admin), so only open paths the task calls for. Returns {ok:true} once launched (use wait_for_window to confirm). Example: {\"path\": \"C:\\\\Windows\\\\System32\\\\notepad.exe\"}.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "path": {
+     "type": "string",
+     "description": "Absolute path on the owner's machine (e.g. C:\\Users\\owner\\notes.txt on Windows, /home/owner/notes.txt on Linux, /Users/owner/notes.txt on macOS). '~' is expanded on Linux/macOS."
+    },
+    "return_screenshot": {
+     "type": "boolean",
+     "description": "Windows only: append a JPEG screenshot after the action so you can verify the result (default true). Set false to save tokens when chaining actions; ignored on Linux/macOS.",
+     "default": true
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "path"
+   ]
+  },
+  "annotations": {
+   "title": "Open an app or file",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "ok": {
+     "type": "boolean",
+     "description": "True when the action completed."
+    }
+   },
+   "required": [
+    "ok"
+   ]
+  }
+ },
+ {
+  "name": "shell_run",
+  "title": "Run a shell command",
+  "description": "Run a non-admin shell command (PowerShell on Windows, /bin/sh on Linux/macOS) and return exit code, stdout and stderr. Use for system info, file operations and CLI tools; prefer file_* tools for simple file access and open_app for GUI apps. Safety: control mode + approval required, audit-logged, elevation (sudo/RunAs) is blocked (use the admin_* flow on Windows), and commands matching the owner's dangerous-pattern list need extra on-screen approval unless the owner set don't-ask-again for this agent. Output is capped at 20000 characters per stream. Returns {exit, stdout, stderr} or {exit:null, timeout:true, stdout}. Example: {\"command\": \"Get-Date\"} on Windows, {\"command\": \"ls ~/Documents\"} on Linux/macOS.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "command": {
+     "type": "string",
+     "description": "Complete command line for the platform shell. Quote paths with spaces. No sudo/elevation; dangerous patterns trigger an owner approval popup.",
+     "examples": [
+      "ls ~/Documents",
+      "Get-ChildItem $HOME\\Documents"
+     ]
+    },
+    "timeout_ms": {
+     "type": "integer",
+     "description": "Kill the command after this many milliseconds (default 60000, capped at 120000).",
+     "minimum": 0,
+     "maximum": 120000,
+     "default": 60000
+    },
+    "cwd": {
+     "type": "string",
+     "description": "Working directory for the command; defaults to the server's directory. Use an absolute path."
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "command"
+   ]
+  },
+  "annotations": {
+   "title": "Run a shell command",
+   "readOnlyHint": false,
+   "destructiveHint": true,
+   "idempotentHint": false,
+   "openWorldHint": false
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "exit": {
+     "type": "integer",
+     "description": "Process exit code, null on timeout."
+    },
+    "stdout": {
+     "type": "string",
+     "description": "Standard output, capped at 20000 characters."
+    },
+    "stderr": {
+     "type": "string",
+     "description": "Standard error, capped at 20000 characters."
+    },
+    "timeout": {
+     "type": "boolean",
+     "description": "True if the command was killed for exceeding timeout_ms."
+    }
+   }
+  }
+ },
+ {
+  "name": "file_list",
+  "title": "List a directory",
+  "description": "List up to 500 entries of a directory with name, type, size and modified time. Use to explore before file_read/file_write and to confirm a file exists; use shell_run only for recursive search or filtering. Read-only; requires approval, control mode. Returns {path, entries:[{name, dir/type, size}]}. Example: {\"path\": \"/home/owner/Documents\"}.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "path": {
+     "type": "string",
+     "description": "Absolute path on the owner's machine (e.g. C:\\Users\\owner\\notes.txt on Windows, /home/owner/notes.txt on Linux, /Users/owner/notes.txt on macOS). '~' is expanded on Linux/macOS."
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "path"
+   ]
+  },
+  "annotations": {
+   "title": "List a directory",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "path": {
+     "type": "string",
+     "description": "Directory that was listed."
+    },
+    "entries": {
+     "type": "array",
+     "description": "Entries (max 500) with name, dir/type and size.",
+     "items": {
+      "type": "object"
+     }
+    }
+   },
+   "required": [
+    "entries"
+   ]
+  }
+ },
+ {
+  "name": "file_read",
+  "title": "Read a text file",
+  "description": "Read a text file (up to 1 MB) and return its content; binary files are refused. Use for configs, notes and logs; use file_list first if unsure of the name, and shell_run for searching inside many files. Read-only; requires approval, control mode; contents may be private, read only what the task needs. Returns {path, content}. Example: {\"path\": \"/home/owner/notes.txt\"}.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "path": {
+     "type": "string",
+     "description": "Absolute path on the owner's machine (e.g. C:\\Users\\owner\\notes.txt on Windows, /home/owner/notes.txt on Linux, /Users/owner/notes.txt on macOS). '~' is expanded on Linux/macOS."
+    },
+    "max_bytes": {
+     "type": "integer",
+     "description": "Read at most this many bytes from the start (default and cap 1000000).",
+     "minimum": 1,
+     "maximum": 1000000,
+     "default": 1000000
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "path"
+   ]
+  },
+  "annotations": {
+   "title": "Read a text file",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "path": {
+     "type": "string",
+     "description": "File that was read."
+    },
+    "content": {
+     "type": "string",
+     "description": "File text (truncated at max_bytes)."
+    }
+   },
+   "required": [
+    "content"
+   ]
+  }
+ },
+ {
+  "name": "file_write",
+  "title": "Write a text file",
+  "description": "Write or append text to a file (max 1 MB per call), creating parent folders only when create_parent=true. Use for notes, configs and generated documents; read the file first before overwriting, and prefer append for logs. Safety: control mode + approval, audit-logged, system directories (Windows/Program Files, /etc, /usr, ...) are blocked and need the admin flow; overwriting is destructive and not undoable. Returns {ok, path}. Example: {\"path\": \"/home/owner/notes.txt\", \"content\": \"hello\\n\", \"append\": true}.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "path": {
+     "type": "string",
+     "description": "Absolute path on the owner's machine (e.g. C:\\Users\\owner\\notes.txt on Windows, /home/owner/notes.txt on Linux, /Users/owner/notes.txt on macOS). '~' is expanded on Linux/macOS."
+    },
+    "content": {
+     "type": "string",
+     "description": "Exact text to write. Max 1000000 characters; split larger content into appends.",
+     "maxLength": 1000000
+    },
+    "append": {
+     "type": "boolean",
+     "description": "True to append to the existing file, false (default) to replace it entirely.",
+     "default": false
+    },
+    "create_parent": {
+     "type": "boolean",
+     "description": "True to create missing parent directories (default false, missing parents error).",
+     "default": false
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "path",
+    "content"
+   ]
+  },
+  "annotations": {
+   "title": "Write a text file",
+   "readOnlyHint": false,
+   "destructiveHint": true,
+   "idempotentHint": false,
+   "openWorldHint": false
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "ok": {
+     "type": "boolean",
+     "description": "True when written."
+    },
+    "path": {
+     "type": "string",
+     "description": "File written."
+    }
+   },
+   "required": [
+    "ok"
+   ]
+  }
+ },
+ {
+  "name": "file_delete",
+  "title": "Delete a file or folder",
+  "description": "Delete a file or folder to the Recycle Bin/Trash by default, or permanently when permanent=true. Use only for paths the owner asked to remove; verify with file_list first and prefer the trash (recoverable) over permanent. Safety: control mode + approval, audit-logged, system directories are blocked; permanent deletion is irreversible. Returns {ok:true}. Example: {\"path\": \"/home/owner/Downloads/old.zip\"}.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "path": {
+     "type": "string",
+     "description": "Absolute path on the owner's machine (e.g. C:\\Users\\owner\\notes.txt on Windows, /home/owner/notes.txt on Linux, /Users/owner/notes.txt on macOS). '~' is expanded on Linux/macOS."
+    },
+    "permanent": {
+     "type": "boolean",
+     "description": "False (default) moves to Recycle Bin/Trash; true deletes permanently and cannot be undone.",
+     "default": false
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "path"
+   ]
+  },
+  "annotations": {
+   "title": "Delete a file or folder",
+   "readOnlyHint": false,
+   "destructiveHint": true,
+   "idempotentHint": false,
+   "openWorldHint": false
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "ok": {
+     "type": "boolean",
+     "description": "True when the action completed."
+    }
+   },
+   "required": [
+    "ok"
+   ]
+  }
+ },
+ {
+  "name": "process_list",
+  "title": "List processes",
+  "description": "List up to 500 running processes sorted by memory use, with pid, name and memory. Use to check whether an app is running or hung before process_kill/open_app; use window_list for visible windows. Read-only; requires approval, control mode. Returns {processes:[{pid, name, rss_kb/memory}]}. Example: {}.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "List processes",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "processes": {
+     "type": "array",
+     "description": "Processes (max 500) sorted by memory, with pid and name.",
+     "items": {
+      "type": "object"
+     }
+    }
+   },
+   "required": [
+    "processes"
+   ]
+  }
+ },
+ {
+  "name": "process_kill",
+  "title": "Kill a process",
+  "description": "Terminate a non-admin process by pid from process_list (SIGTERM on Linux/macOS). Use only for hung/unwanted apps the owner wants closed; prefer closing the window normally so the app can save. Safety: control mode + approval, audit-logged, critical system processes and the server itself are refused; unsaved work in the target may be lost. Returns {ok:true}. Example: {\"pid\": 4321}.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "pid": {
+     "type": "integer",
+     "description": "Process id from process_list. Must be > 1 and not the standby-cua server itself.",
+     "minimum": 2,
+     "examples": [
+      4321
+     ]
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "pid"
+   ]
+  },
+  "annotations": {
+   "title": "Kill a process",
+   "readOnlyHint": false,
+   "destructiveHint": true,
+   "idempotentHint": false,
+   "openWorldHint": false
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "ok": {
+     "type": "boolean",
+     "description": "True when the action completed."
+    }
+   },
+   "required": [
+    "ok"
+   ]
+  }
+ },
+ {
+  "name": "admin_request",
+  "title": "Request one-time admin (Windows)",
+  "description": "Windows only: request one-time administrator rights for one exact app path or one exact shell command. Shows the owner a popup with target + reason (default No, 5-second cooldown before Yes); a Yes creates a single-use grant bound to that exact target, valid 10 minutes, consumed by admin_run, and the owner still presses the UAC prompt. Use only when a task truly needs elevation and shell_run/open_app (non-admin) cannot do it; never request broad or vague targets. On Linux/macOS returns unsupported (owner runs sudo themselves). Returns {granted, hash, expires, single_use} or pending/denied note. Example: {\"kind\":\"app\",\"target\":\"C:\\\\Tools\\\\setup.exe\",\"reason\":\"install the printer driver\"}.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "kind": {
+     "type": "string",
+     "description": "app = run one executable elevated; shell = run one PowerShell command elevated.",
+     "enum": [
+      "app",
+      "shell"
+     ]
+    },
+    "target": {
+     "type": "string",
+     "description": "Exact absolute app path (kind=app) or exact command line (kind=shell). The grant only works for this exact string."
+    },
+    "reason": {
+     "type": "string",
+     "description": "Plain-language reason shown to the owner in the popup, e.g. 'install the printer driver'."
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "kind",
+    "target",
+    "reason"
+   ]
+  },
+  "annotations": {
+   "title": "Request one-time admin (Windows)",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "granted": {
+     "type": "boolean",
+     "description": "Whether a one-time grant was created."
+    },
+    "hash": {
+     "type": "string",
+     "description": "Grant hash binding kind+target, needed for admin_approve_chat."
+    },
+    "expires": {
+     "type": "string",
+     "description": "Grant expiry time (10 minutes)."
+    },
+    "pending": {
+     "type": "boolean",
+     "description": "True while waiting for the owner popup decision."
+    }
+   }
+  }
+ },
+ {
+  "name": "admin_approve_chat",
+  "title": "Record chat admin approval (Windows)",
+  "description": "Windows only: record that the owner approved this exact admin target in chat, creating the same single-use 10-minute grant as the admin_request popup. Use only after admin_request returned a hash and the owner explicitly approved that exact kind+target in conversation; never to approve yourself. The owner still presses UAC in admin_run. On Linux/macOS returns unsupported. Returns {granted:true, hash, expires, single_use:true}. Example: {\"kind\":\"app\",\"target\":\"C:\\\\Tools\\\\setup.exe\",\"hash\":\"<from admin_request>\"}.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "kind": {
+     "type": "string",
+     "description": "Must match the admin_request kind.",
+     "enum": [
+      "app",
+      "shell"
+     ]
+    },
+    "target": {
+     "type": "string",
+     "description": "Must match the exact admin_request target string."
+    },
+    "hash": {
+     "type": "string",
+     "description": "Hash returned by admin_request for this kind+target."
+    },
+    "reason": {
+     "type": "string",
+     "description": "Optional reason recorded in the audit log."
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "kind",
+    "target",
+    "hash"
+   ]
+  },
+  "annotations": {
+   "title": "Record chat admin approval (Windows)",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "granted": {
+     "type": "boolean",
+     "description": "True when the grant was created."
+    },
+    "hash": {
+     "type": "string",
+     "description": "Grant hash."
+    },
+    "expires": {
+     "type": "string",
+     "description": "Grant expiry time (10 minutes)."
+    },
+    "single_use": {
+     "type": "boolean",
+     "description": "Always true; grant is consumed by one admin_run."
+    }
+   }
+  }
+ },
+ {
+  "name": "admin_run",
+  "title": "Run with one-time admin grant (Windows)",
+  "description": "Windows only: consume a one-time admin grant (from admin_request popup Yes or admin_approve_chat) to run that exact app/command elevated via RunAs; the owner still sees and presses the Windows UAC prompt, and the grant is deleted whether or not UAC is accepted. Use immediately after a grant is created (10-minute expiry) with the identical kind+target; use open_app/shell_run for anything non-admin. On Linux/macOS returns unsupported. Returns {ok, kind, target, note}. Example: {\"kind\":\"app\",\"target\":\"C:\\\\Tools\\\\setup.exe\"}.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "kind": {
+     "type": "string",
+     "description": "Must match the granted kind.",
+     "enum": [
+      "app",
+      "shell"
+     ]
+    },
+    "target": {
+     "type": "string",
+     "description": "Must match the granted exact app path or command line."
+    }
+   },
+   "additionalProperties": false,
+   "required": [
+    "kind",
+    "target"
+   ]
+  },
+  "annotations": {
+   "title": "Run with one-time admin grant (Windows)",
+   "readOnlyHint": false,
+   "destructiveHint": true,
+   "idempotentHint": false,
+   "openWorldHint": false
+  },
+  "outputSchema": {
+   "type": "object",
+   "properties": {
+    "ok": {
+     "type": "boolean",
+     "description": "True when the elevated launch was started (UAC still the owner's)."
+    },
+    "kind": {
+     "type": "string",
+     "description": "app or shell.",
+     "enum": [
+      "app",
+      "shell"
+     ]
+    },
+    "target": {
+     "type": "string",
+     "description": "Target that was launched."
+    },
+    "note": {
+     "type": "string",
+     "description": "Reminder that UAC is the owner's and the grant was consumed."
+    }
+   },
+   "required": [
+    "ok"
+   ]
+  }
+ }
+]
+'@ | ConvertFrom-Json
 # Audit retention: text-only, prune lines older than settings.auditDays (default 30).
 try {
   if (Test-Path $auditFile) {

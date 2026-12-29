@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.4
+- Tool definitions rewritten for agent tool selection (Glama TDQS):
+  all 40 tools now state purpose, when to use / not use (including
+  sibling-tool disambiguation), safety and side effects, approval/mode
+  and platform limits, return shape and an example call. Every
+  parameter has a description with type constraints, enums, defaults
+  and caps; tools carry title, MCP annotations (read-only/destructive/
+  idempotent hints) and outputSchema. One shared definition set:
+  `cua-server.py` tool_defs() feeds the Linux/macOS server, stdio
+  bridge (Glama/Docker/.mcpb) and, embedded as identical JSON, the
+  Windows PowerShell server.
+
 ## 0.2.3
 - Game friend-invite approval popup: rounded card slides/fades in from
   bottom-right (ease-out), avatar with mode colour ring (Guide blue /

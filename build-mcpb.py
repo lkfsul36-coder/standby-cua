@@ -54,8 +54,12 @@ manifest = {
             "description": "Per-agent token from pairing (6-digit code)",
             "sensitive": True, "required": False},
     },
-    "tools": [{"name": t["name"], "description": t["description"],
-               "inputSchema": t["inputSchema"]} for t in mod.tool_defs()],
+    "tools": [{"name": t["name"], "title": t.get("title"),
+               "description": t["description"],
+               "inputSchema": t["inputSchema"],
+               "outputSchema": t.get("outputSchema"),
+               "annotations": t.get("annotations")}
+              for t in mod.tool_defs()],
     "compatibility": {"platforms": ["win32", "linux", "darwin"],
                       "runtimes": {"python": ">=3.9"}},
 }
