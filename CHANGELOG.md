@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.12
+
+- Tray behaviour: closing the GUI keeps standby-cua running in the system tray; left-click the tray icon to reopen the GUI, right-click for quick options (Open, Add agent, Start Quick Tunnel, Lock all agents, Open audit log, Quit). Right-click no longer also opens the window.
+- New incoming agent now also pops an OS notification (plus the approval window forced to front and the sound), so a pairing/session request is visible even when the GUI is hidden in the tray.
+
 ## 0.3.11
 
 - Native Windows backend is now real: the Rust server implements screenshot/window_screenshot (GDI BitBlt + GDI+ JPEG, scale/quality/max_width), screen_info (virtual screen + monitors), cursor/mouse/click/drag/scroll, type_text (Unicode SendInput)/key_press/hotkey, window_list/window_focus, clipboard, process_list/process_kill, uia_tree/uia_invoke/wait_for_text (UI Automation COM), open_app, recycle-bin file_delete, dangerous-command and per-target admin popups (native, default No) with single-use grants + UAC via runas, and the orange Guide/control overlay. No more "UNSUPPORTED ... use legacy build" on Windows; all 40 tools work in the native app. return_screenshot=true now appends a JPEG after the action.

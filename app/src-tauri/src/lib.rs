@@ -558,7 +558,18 @@ fn spawn_status_watcher(app: tauri::AppHandle) {
                     let _ = w.set_always_on_top(true); let _ = w.set_focus();
                 }
                 play_sound("approval");
-                audit("approval", "popup forced to front + sound");
+                // OS popup notification for new incoming agent, on
+                // top of forcing the approval window to the front.
+                {
+                    use tauri_plugin_notification::NotificationExt;
+                    let _ = app.notification().builder()
+                        .title("standby-cua — new agent wants in")
+                        .body(format!("{}: {}. Click the tray icon to Allow or Deny.",
+                            req["agentName"].as_str().unwrap_or("agent"),
+                            req["purpose"].as_str().unwrap_or("Control this desktop")))
+                        .show();
+                }
+                audit("approval", "popup forced to front + sound + OS notification");
             }
             if !pending_fresh && !prev_pending.is_empty() {
                 if let Some(w) = app.get_webview_window("main") { let _ = w.set_always_on_top(false); }
@@ -577,6 +588,7 @@ fn spawn_status_watcher(app: tauri::AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             // Start bundled native Rust server sidecar (locked by default).
             if let Ok(exe) = std::env::current_exe() {
@@ -599,10 +611,13 @@ pub fn run() {
             use tauri::tray::TrayIconBuilder;
             use tauri::Manager;
             let open = MenuItem::with_id(app, "open", "Open standby-cua", true, None::<&str>)?;
+            let add = MenuItem::with_id(app, "add", "Add agent…", true, None::<&str>)?;
+            let quick = MenuItem::with_id(app, "quick", "Start Quick Tunnel", true, None::<&str>)?;
             let lock = MenuItem::with_id(app, "lock", "Lock all agents", true, None::<&str>)?;
+            let audit_item = MenuItem::with_id(app, "audit", "Open audit log", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
-            let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open, &lock, &sep, &quit])?;
+            let quit = MenuItem::with_id(app, "quit", "Quit standby-cua", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&open, &add, &quick, &lock, &audit_item, &sep, &quit])?;
             TrayIconBuilder::with_id("standby-cua")
                 .icon(tray_icon("idle"))
                 .tooltip("standby-cua - locked by default")
@@ -611,13 +626,21 @@ pub fn run() {
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => { if let Some(w) = app.get_webview_window("main") {
                         let _ = w.show(); let _ = w.unminimize(); let _ = w.set_focus(); } }
+                    "add" => { if let Some(w) = app.get_webview_window("main") {
+                        let _ = w.show(); let _ = w.unminimize(); let _ = w.set_focus(); } }
+                    "quick" => { tauri::async_runtime::spawn(async { let _ = start_quick_tunnel().await; }); }
+                    "audit" => open_audit_log(),
                     "lock" => { for a in agents() { revoke(a["id"].as_str().unwrap_or("")); }
                         audit("lock-all", "from tray"); }
                     "quit" => app.exit(0),
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
-                    if let tauri::tray::TrayIconEvent::Click { .. } = event {
+                    // Left click reopens the GUI; right click shows
+                    // the quick-options menu only.
+                    if let tauri::tray::TrayIconEvent::Click {
+                        button: tauri::tray::MouseButton::Left,
+                        button_state: tauri::tray::MouseButtonState::Up, .. } = event {
                         if let Some(w) = tray.app_handle().get_webview_window("main") {
                             let _ = w.show(); let _ = w.unminimize(); let _ = w.set_focus();
                         }
