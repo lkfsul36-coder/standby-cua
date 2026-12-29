@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.5
+- Fix Windows tools/list: splice raw tool-definitions JSON instead of
+  ConvertTo-Json (depth truncation broke CI protocol test on v0.2.4);
+  set ContentLength on MCP responses.
+
 ## 0.2.4
 - Tool definitions rewritten for agent tool selection (Glama TDQS):
   all 40 tools now state purpose, when to use / not use (including

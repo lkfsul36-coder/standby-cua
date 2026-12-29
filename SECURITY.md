@@ -3,7 +3,7 @@
 standby-cua gives an approved agent full non-admin control of a Windows PC.
 Treat approval like handing someone your unlocked laptop.
 
-This is a beta, AI-assisted project (v0.2.4); Windows on-device testing is
+This is a beta, AI-assisted project (v0.2.5); Windows on-device testing is
 still pending. Review the code and start with a read-only task before
 trusting it with anything important.
 

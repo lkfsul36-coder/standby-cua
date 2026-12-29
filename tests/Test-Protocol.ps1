@@ -22,6 +22,8 @@ try {
   $names = @($tools.result.tools | ForEach-Object { $_.name })
   foreach ($need in @('screenshot','shell_run','file_read','admin_request','admin_run','session_request')) {
     if ($need -notin $names) { throw "missing tool $need" } }
+  if ($names.Count -ne 40) { throw "expected 40 tools, got $($names.Count)" }
+  foreach ($t in $tools.result.tools) { if (-not $t.description -or $t.description.Length -lt 100) { throw "tool $($t.name) description truncated" } }
   $status = Rpc 'tools/call' @{ name='session_status'; arguments=@{} }
   if ($status.result.content[0].text -notmatch 'false') { throw 'session_status should be locked' }
   $locked = Rpc 'tools/call' @{ name='screenshot'; arguments=@{} }

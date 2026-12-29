@@ -8,7 +8,7 @@
 # consumes it and Start-Process -Verb RunAs (UAC still the owner). No standing admin.
 # Passwords: the owner types themselves. No Esc kill; chat stop -> session_revoke.
 $ErrorActionPreference = 'Stop'
-$Version = '0.2.4'
+$Version = '0.2.5'
 # Generic config 
 # Pairing mode (default): no token at install. GUI 'Add agent' shows a 6-digit
 # one-time code (10 min, 5 wrong attempts); agent POSTs /pair and receives its
@@ -580,7 +580,7 @@ function Invoke-Tool($name,$a,$agent) {
 # Tool definitions: identical JSON to cua-server.py tool_defs() (shared with
 # bridge.py/Glama). Rich descriptions/schemas/annotations/outputSchema for
 # agent tool selection; regenerate from tool_defs() when editing.
-$Tools = @'
+$ToolsRaw = @'
 [
  {
   "name": "session_status",
@@ -2615,7 +2615,7 @@ $Tools = @'
   }
  }
 ]
-'@ | ConvertFrom-Json
+'@
 # Audit retention: text-only, prune lines older than settings.auditDays (default 30).
 try {
   if (Test-Path $auditFile) {
@@ -2676,12 +2676,12 @@ while ($listener.IsListening) {
     $body=[IO.StreamReader]::new($req.InputStream).ReadToEnd()
     $rpc=$body | ConvertFrom-Json
     if ($rpc.method -like 'notifications/*') { $res.StatusCode=202; $res.Close(); continue }
-    $result=$null; $err=$null
+    $result=$null; $err=$null; $script:rawToolsList=$false
     try {
       switch ($rpc.method) {
         'initialize' { $ti=Get-TunnelInfo; $result=@{protocolVersion='2025-03-26';capabilities=@{tools=@{}};serverInfo=@{name='standby-cua';version=$Version};instructions=('Locked until owner approves. Tunnel mode='+$ti.mode+' url='+$ti.url+'. '+$ti.note)} }
         'ping' { $result=@{} }
-        'tools/list' { $result=@{tools=$Tools} }
+        'tools/list' { $script:rawToolsList=$true }
         'tools/call' {
           $tn=[string]$rpc.params.name; Audit $tn ''
           $r=Invoke-Tool $tn $rpc.params.arguments $script:currentAgent
@@ -2701,9 +2701,17 @@ while ($listener.IsListening) {
         default { throw "unknown method: $($rpc.method)" }
       }
     } catch { $err=@{code=-32000;message=$_.Exception.Message} }
-    $out=@{jsonrpc='2.0';id=$rpc.id}
-    if ($err) { $out.error=$err } else { $out.result=$result }
-    $bytes=[Text.Encoding]::UTF8.GetBytes(($out | ConvertTo-Json -Compress -Depth 12))
+    if ($script:rawToolsList -and -not $err) {
+      # Splice the raw tool-definitions JSON: ConvertTo-Json -Depth truncates
+      # the deeply nested schemas (CI protocol test failure on v0.2.4).
+      $idJson = if ($null -eq $rpc.id) { 'null' } else { $rpc.id | ConvertTo-Json -Compress }
+      $bytes=[Text.Encoding]::UTF8.GetBytes('{"jsonrpc":"2.0","id":'+$idJson+',"result":{"tools":'+$ToolsRaw+'}}')
+    } else {
+      $out=@{jsonrpc='2.0';id=$rpc.id}
+      if ($err) { $out.error=$err } else { $out.result=$result }
+      $bytes=[Text.Encoding]::UTF8.GetBytes(($out | ConvertTo-Json -Compress -Depth 32))
+    }
+    $res.ContentLength64=$bytes.Length
     $res.KeepAlive=$true; $res.Headers.Add('Connection','keep-alive'); $res.ContentType='application/json'; $res.OutputStream.Write($bytes,0,$bytes.Length)
   } catch {
     if ($res.StatusCode -eq 200) { $res.StatusCode=500 }
