@@ -309,7 +309,7 @@ fn tg_call(method:&str,body:Value)->Option<Value>{let (tok,_)=telegram_cfg()?;le
  let curl=if is_win(){"curl.exe"}else{"curl"};let mut c=Command::new(curl);c.args(["-s","-m","35","-X","POST",&url,"-H","Content-Type: application/json","-d",&body.to_string()]).stdout(Stdio::piped()).stderr(Stdio::null());
  #[cfg(target_os="windows")] {use std::os::windows::process::CommandExt;c.creation_flags(0x08000000);}
  let out=c.output().ok()?;serde_json::from_slice(&out.stdout).ok()}
-fn telegram_notify(agent:&Value,purpose:&str){let Some((_,chat))=telegram_cfg() else{return};let id=agent["id"].as_str().unwrap_or("");
+fn telegram_notify(agent:&Value,purpose:&str){let Some((_,chat))=telegram_cfg() else{return};let id=agent["id"].as_str().unwrap_or("").to_string();
  let text=format!("standby-cua approval request\nAgent: {}\nPurpose: {purpose}\nApprove for 2 hours? Default is No.",agent["name"].as_str().unwrap_or("?"));
  std::thread::spawn(move||{tg_call("sendMessage",json!({"chat_id":chat,"text":text,"reply_markup":{"inline_keyboard":[[{"text":"Guide (AI points)","callback_data":format!("{id}:guide")},{"text":"Control","callback_data":format!("{id}:control")}],[{"text":"Deny","callback_data":format!("{id}:deny")}]]}}));});}
 fn telegram_poller(){if telegram_cfg().is_none(){return}std::thread::spawn(||{let mut offset=read_json("telegram-offset.json",json!({}))["offset"].as_i64().unwrap_or(0);
@@ -322,7 +322,7 @@ fn telegram_poller(){if telegram_cfg().is_none(){return}std::thread::spawn(||{le
     if req["agentId"]==id{ if action=="deny"{write_json("approval-decision.json",&json!({"agentId":id,"choice":null,"mode":"control"}));}
      else if action=="guide"||action=="control"{set_approval(id,Some(120),false,Some(action));if action=="control"{join_queue(id);}
       write_json("approval-decision.json",&json!({"agentId":id,"choice":"already","mode":action}));}
-     write_json("approval-request.json",&json!({}));audit("telegram",&format!("{} {action}",a["name"]));}}
+     write_json("approval-request.json",&json!({}));audit("telegram",&format!("{} {action}",a["name"]),Some(&a));}}
    tg_call("answerCallbackQuery",json!({"callback_query_id":cq["id"],"text":"Done"}));}}});}
 
 fn approval_dialog(agent: &Value, purpose: &str) -> (Value, &'static str) {

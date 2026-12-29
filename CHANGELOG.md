@@ -1,3 +1,6 @@
+## 0.3.14
+- Fix Telegram approval compile errors (E0521/E0061); Windows cargo check passes.
+
 ## 0.3.13
 - Telegram own-bot phone approval (Guide/Control/Deny, only owner chat ID), in first-start guide + Settings + docs/TELEGRAM.md tutorial.
 - Auto-update: stable channel prompt, one-click download, never silent (already in GUI, verified).
