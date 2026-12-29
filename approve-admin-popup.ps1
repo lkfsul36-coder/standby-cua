@@ -1,4 +1,4 @@
-# Admin approval: exact target + reason + agent name, default No,
+﻿# Admin approval: exact target + reason + agent name, default No,
 # Yes button disabled for 5-second cooldown (Q30/Q39, anti-misclick).
 # Yes = one-time grant (10 min, single use, bound to hash) in admin-grant.json.
 param([int]$TimeoutMinutes = 5)

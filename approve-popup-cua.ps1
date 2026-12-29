@@ -1,4 +1,4 @@
-# Approval request popup - game friend-invite style (v0.2.3).
+﻿# Approval request popup - game friend-invite style (v0.2.3).
 # Rounded card slides/fades in from bottom-right with ease-out, orange accent,
 # agent avatar + name + purpose, Guide/Control segmented choice, duration
 # pills, Accept/Decline pills, countdown bar, sound. Multiple requests stack

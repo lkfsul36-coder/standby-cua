@@ -1,4 +1,4 @@
-# Dangerous-command extra approval (Q34): scrollable list of ALL command
+﻿# Dangerous-command extra approval (Q34): scrollable list of ALL command
 # lines, Approve-all / No, per-agent "don't ask again" (permanent Q35,
 # revocable in GUI settings). Default No; ignore/timeout = No.
 param([int]$TimeoutMinutes = 2)

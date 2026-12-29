@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.9
+- Fix garbled Chinese / parse errors on Windows PowerShell 5.1:
+  `gui-cua.ps1`, `approve-popup-cua.ps1`, `approve-admin-popup.ps1`
+  and `approve-dangerous-popup.ps1` now carry a UTF-8 BOM (PS 5.1
+  reads BOM-less files as ANSI; pwsh 7 hid this in CI).
+  `tests/Test-Syntax.ps1` now fails CI if any .ps1 has non-ASCII
+  bytes without a BOM, and parses every .ps1 recursively.
+
 ## 0.2.8
 - Defender AMSI fix: removed `-EncodedCommand`/base64 command execution
   (shell/admin now run a temp .ps1 file), replaced

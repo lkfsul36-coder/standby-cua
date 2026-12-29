@@ -1,4 +1,4 @@
-# standby-cua GUI: status card + first-run wizard + pairing + settings.
+﻿# standby-cua GUI: status card + first-run wizard + pairing + settings.
 # No tokens at install: wizard here sets up pairing code + tunnel (Q42/Q43).
 # Language follows Windows UI culture EN/ZH (Q41). Black/white theme,
 # follows Windows light/dark with toggle. Token contents never displayed.
