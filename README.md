@@ -17,6 +17,21 @@ Current version: **v0.2.3** (beta). This is an AI-assisted project; Windows and 
 
 Stdio clients/registries: `python3 bridge.py` (env `STANDBY_CUA_URL`, `STANDBY_CUA_TOKEN`) lists the 40 tools and forwards to your local server; `python3 build-mcpb.py` builds the `.mcpb` bundle for MCP Registry/Smithery.
 
+## Install → Pair → Approve
+
+```mermaid
+flowchart LR
+    A["1. Install<br/>EXE/MSI or script<br/>no admin, no token fields"] --> B["2. Pair<br/>GUI Add agent<br/>6-digit one-time code"]
+    B --> C["3. Approve<br/>popup: Guide or Control<br/>default No, you choose duration"]
+    C --> D["Agent works<br/>orange cursor + frame<br/>Lock any time"]
+```
+
+| 1 Install | 2 Pair | 3 Approve |
+|---|---|---|
+| Per-user, locked standby autostart | Agent gets its own token; pairing does not unlock | Nothing runs until you click Yes |
+
+中文版：[README.zh-CN.md](README.zh-CN.md)
+
 ## Two modes: Guide vs Control
 
 Separate per agent, chosen in the approval popup (default No) and
@@ -183,6 +198,19 @@ Real captures will be added after first on-device install + approval — no mock
 
 ## Install
 
+**One-line install (works today, no admin/sudo):**
+
+```sh
+# Linux
+git clone https://github.com/lkfsul36-coder/standby-cua && cd standby-cua && ./install-linux.sh
+# macOS
+git clone https://github.com/lkfsul36-coder/standby-cua && cd standby-cua && ./install-macos.sh
+```
+
+Windows: EXE/MSI from Releases below. winget/Homebrew manifests are
+drafts in [`packaging/`](packaging/README.md) — not submitted/published
+yet, so `winget install` / `brew install` do not work yet.
+
 Current version: **v0.2.3** (beta; AI-assisted; Windows/macOS on-device
 test pending, Linux protocol-tested). **No admin needed to install on
 any platform** — every installer is per-user.
@@ -281,6 +309,19 @@ Writes/deletes under `Windows\` and `Program Files\` are blocked in the file too
 - 工具共 36 個，見上方英文清單。`Windows\`/`Program Files\` 寫入刪除封鎖，要走管理員流程。
 
 ## FAQ / troubleshooting
+
+**Is it safe? Can the agent spy on me?** Locked by default: a paired agent
+sees/controls nothing until you approve that session on-screen (default
+No) or in chat. Guide-only agents cannot click/type/run shell. Control
+shows an orange cursor + frame and a floating pill with one-click Lock.
+Audit log is local text only (30 days), no screenshots stored. It is
+beta and unsigned — verify SHA256, read the source, first session test.
+**How do I revoke?** Tray/GUI Revoke locks instantly; GUI settings revoke
+an agent's token or change Guide/Control + duration; `session_revoke`
+works from the agent side. Uninstall asks keep-or-delete settings.
+**Privacy:** no telemetry by default (opt-in only if added); server binds
+127.0.0.1, reach it only via your own tunnel + Access. Never expose the
+port directly and never publish your personal tunnel URL.
 
 **No public IP / CGNAT / dorm network?** That's the design case: outbound tunnel only, nothing inbound. Quick Tunnel needs no account at all.
 **Quick Tunnel URL changed?** Yes — ephemeral by design, new URL each run. Use a named tunnel + Access for a stable hostname.
