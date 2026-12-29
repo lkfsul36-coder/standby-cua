@@ -1,0 +1,64 @@
+name: Windows GUI Test
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/windows-gui-test.yml"
+      - "gui-cua.ps1"
+      - "tests/Test-Paint.ps1"
+
+jobs:
+  gui-screenshot:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run Paint GUI test
+        shell: powershell
+        run: .\tests\Test-Paint.ps1
+
+      - name: Launch standby-cua GUI (hidden console)
+        shell: powershell
+        run: |
+          Get-Process mspaint -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          $gui = Start-Process powershell.exe -WindowStyle Hidden -PassThru -ArgumentList @(
+            "-NoProfile", "-ExecutionPolicy", "Bypass", "-STA",
+            "-File", "$PWD\gui-cua.ps1"
+          )
+          $gui.Id | Set-Content gui.pid
+          Start-Sleep -Seconds 10
+          if ($gui.HasExited) {
+            if (Test-Path gui-error.log) { Get-Content gui-error.log }
+            throw "gui-cua.ps1 exited early with code $($gui.ExitCode)"
+          }
+          Write-Host "GUI running as PID $($gui.Id)"
+
+      - name: Screenshot desktop
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+          $gfx = [System.Drawing.Graphics]::FromImage($bmp)
+          try {
+            $gfx.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+            $bmp.Save("$PWD\desktop.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          } finally {
+            $gfx.Dispose()
+            $bmp.Dispose()
+          }
+          Get-Item desktop.png | Format-List FullName, Length
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-gui-screenshots
+          path: |
+            desktop.png
+            tests/paint-test.png
+            gui-error.log
+          if-no-files-found: warn
