@@ -15,7 +15,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 #[cfg(feature = "gui")]
 mod gui;
 
-const VERSION: &str = "0.3.2";
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 const TOOLS_JSON: &str = include_str!("tools.json");
 static LOCK: Mutex<()> = Mutex::new(());
 const FREE: &[&str] = &["session_status","session_request","session_approve_chat","session_revoke","guide_status"];
@@ -155,8 +155,15 @@ fn pair(body: &Value) -> Result<Value, String> {
         "approvalMode": "none", "approvedUntil": null, "mode": "control", "created": iso(now_s())}));
     write_json("agents.json", &json!(list));
     audit("pair", &name, None);
+    // Pairing itself must pop the approval invite on the owner's PC
+    // (Ethan paired Muse and saw nothing): the GUI watcher shows the
+    // window + plays a sound for any fresh approval-request.json.
+    write_json("approval-request.json", &json!({"agentId": id, "agentName": name,
+        "purpose": "Just paired — approve Guide (AI points, you click) or Control?",
+        "requested": iso(now_s())}));
     Ok(json!({"ok": true, "agent": name, "token": token, "approved": false,
-        "note": "Paired but LOCKED until owner approves (Guide or Control).", "tunnel": tunnel_info()}))
+        "note": "Paired but LOCKED. Approval popup is showing on the owner's PC now; also call session_request with your purpose. Owner must approve Guide or Control.",
+        "tunnel": tunnel_info()}))
 }
 
 // ---------- desktop helpers (OS tools, clear unsupported errors) ----------
@@ -303,6 +310,24 @@ fn approval_dialog(agent: &Value, purpose: &str) -> (Value, &'static str) {
             return (Value::Null, mode_of(agent));
         }
     }
+    // Windows / no native dialog: the Tauri GUI is the popup. Wait for
+    // the owner to click there (decide_approval writes
+    // approval-decision.json and sets approval in agents.json).
+    // Previously this returned "pending" instantly and, if the GUI
+    // window was hidden in the tray, the owner saw no popup at all.
+    for _ in 0..450 { std::thread::sleep(Duration::from_millis(200));
+        let d = read_json("approval-decision.json", json!({}));
+        if d["agentId"] == agent["id"] {
+            if d["choice"].is_null() { return (Value::Null, mode_of(agent)); }
+            return (json!("already"), d["mode"].as_str().unwrap_or("control").into());
+        }
+        if let Some(fresh) = agents().into_iter().find(|a| a["id"] == agent["id"]) {
+            if approved(&fresh) { return (json!("already"), mode_of(&fresh)); }
+        }
+        // Request cleared without approval = Decline / expired.
+        let req = read_json("approval-request.json", json!({}));
+        if req["agentId"] != agent["id"] { return (Value::Null, mode_of(agent)); }
+    }
     (json!("pending"), mode_of(agent))
 }
 fn dangerous_dialog(agent: &Value, cmd: &str) -> bool {
@@ -399,10 +424,14 @@ fn call_tool(name: &str, a: &Value, agent: &Value) -> Result<Value, String> {
             "platform": std::env::consts::OS, "controller": controller(),
             "queue": queue().iter().map(|e| e["agentId"].clone()).collect::<Vec<_>>(), "tunnel": tunnel_info()})),
         "session_request" => {
+            if approved(agent) { return Ok(json!({"pending": false, "approved": true, "mode": mode_of(agent),
+                "note": "already approved by owner"})); }
             let purpose: String = a["purpose"].as_str().unwrap_or("see and control this computer").chars().take(300).collect();
             let (choice, mode) = approval_dialog(agent, &purpose);
+            if choice == "already" { return Ok(json!({"pending": false, "approved": true, "mode": mode,
+                "note": "owner approved in the standby-cua popup"})); }
             if choice == "pending" { return Ok(json!({"pending": true, "approved": approved(agent),
-                "note": "no desktop dialog available; owner can approve in chat or run: standby-cua approve <agent>"})); }
+                "note": "approval popup timed out; ask owner to open standby-cua and approve, then call session_request again"})); }
             if choice.is_null() { audit(name, "dialog No/timeout", Some(agent));
                 return Ok(json!({"pending": false, "approved": approved(agent), "note": "owner said No or dialog timed out (default No)"})); }
             let forever = choice == "forever";

@@ -7,8 +7,8 @@ import { Switch } from '@/components/ui/switch'
 import { ShieldCheck, Lock, Download, RefreshCw, Unlock, Eye, MousePointer2, Plus, Trash2, Pencil, Copy, Check, Globe, Zap, Link2, Settings2, Users, Sparkles, X, Timer, ChevronRight } from 'lucide-react'
 
 type Agent={id:string;name:string;mode:string;approved:boolean;approvalMode:string;approvedUntil:string|null}
-type State={version:string;agents:Agent[];controller:string|null;tunnel:{mode:string;url:string|null;stable:boolean;status:string;message:string|null;progress:number|null};tunnelChoice:string|null;firstRunDone:boolean;reduceAnimations:boolean;pending:{agentId:string;agentName:string;purpose:string;requested:string}|null;queue:string[];autoCheckUpdates:boolean}
-const demo:State={version:'0.3.9',agents:[{id:'1',name:'Muse',mode:'guide',approved:false,approvalMode:'none',approvedUntil:null}],controller:null,tunnel:{mode:'none',url:null,stable:false,status:'idle',message:null,progress:null},tunnelChoice:null,firstRunDone:false,reduceAnimations:false,pending:null,queue:[],autoCheckUpdates:true}
+type State={version:string;agents:Agent[];controller:string|null;tunnel:{mode:string;url:string|null;stable:boolean;status:string;message:string|null;progress:number|null};tunnelChoice:string|null;firstRunDone:boolean;reduceAnimations:boolean;pending:{agentId:string;agentName:string;purpose:string;requested:string}|null;queue:string[];autoCheckUpdates:boolean;soundNotifications:boolean}
+const demo:State={version:'0.3.10',agents:[{id:'1',name:'Muse',mode:'guide',approved:false,approvalMode:'none',approvedUntil:null}],controller:null,tunnel:{mode:'none',url:null,stable:false,status:'idle',message:null,progress:null},tunnelChoice:null,firstRunDone:false,reduceAnimations:false,pending:null,queue:[],autoCheckUpdates:true,soundNotifications:true}
 // Tauri v2 injects __TAURI_INTERNALS__ into the desktop webview; a plain
 // browser preview has neither that nor isTauri(). Only the preview is
 // read-only — inside the desktop app, surface the real backend error
@@ -232,6 +232,8 @@ export default function App(){
             <Switch checked={s.reduceAnimations} onCheckedChange={v=>{setS({...s,reduceAnimations:v});act(()=>cmd('set_reduce_animations',{on:v}))}}/></div>
           <div className="flex items-center justify-between gap-4"><div><div className="font-semibold">Auto check for updates</div><p className="text-xs text-zinc-500 mt-1">On startup, check GitHub releases and notify here. Never installs silently.</p></div>
             <Switch checked={s.autoCheckUpdates} onCheckedChange={v=>{setS({...s,autoCheckUpdates:v});act(()=>cmd('set_auto_check_updates',{on:v}))}}/></div>
+          <div className="flex items-center justify-between gap-4"><div><div className="font-semibold">Sound notifications</div><p className="text-xs text-zinc-500 mt-1">Sound + window pops to front when an agent asks for approval; sound when tunnel connects or fails. Tray icon colour shows status.</p></div>
+            <Switch checked={s.soundNotifications} onCheckedChange={v=>{setS({...s,soundNotifications:v});act(()=>cmd('set_sound_notifications',{on:v}))}}/></div>
           <div className="flex items-center justify-between gap-4"><div><div className="font-semibold">Updates</div><p className="text-xs text-zinc-500 mt-1">{updMsg||('Current version v'+s.version)}</p></div>
             {update?<Button size="sm" onClick={openUpdate}><Download size={14}/> v{update.version}</Button>:<Button size="sm" variant="secondary" onClick={()=>checkUpdate(true)}><RefreshCw size={14}/> Check now</Button>}</div>
           <div className="flex items-center justify-between gap-4"><div><div className="font-semibold">Audit log</div><p className="text-xs text-zinc-500 mt-1">Text actions only, kept 30 days.</p></div>
@@ -303,12 +305,12 @@ function ApprovalInvite({pending,reduce,done}:{pending:NonNullable<State['pendin
     done()
   },[pending.agentId,mode,mins,done])
   useEffect(()=>{ const t=setInterval(()=>setLeft(v=>{ if(v<=1){clearInterval(t);decide(false);return 0} return v-1 }),1000); return ()=>clearInterval(t) },[decide])
-  return <div className="fixed bottom-24 right-5 z-50 w-[min(92vw,380px)]">
-    <div className={`rounded-[28px] border border-orange-500/40 bg-zinc-900/95 p-5 shadow-2xl backdrop-blur ${reduce?'':'slideup'}`}>
+  return <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4 backdrop-blur-sm" role="alertdialog" aria-label="Approval request">
+    <div className={`w-[min(92vw,420px)] rounded-[28px] border-2 border-orange-500/70 bg-zinc-900 p-6 shadow-2xl ${reduce?'':'slideup'}`}>
       <div className="flex items-start gap-3">
         <div className={`grid h-12 w-12 shrink-0 place-items-center rounded-full border-2 font-bold ${mode==='guide'?'border-sky-400 text-sky-300':'border-orange-500 text-orange-300'}`}>{pending.agentName.slice(0,1).toUpperCase()}</div>
         <div className="min-w-0 flex-1">
-          <div className="font-bold">{pending.agentName} wants in</div>
+          <div className="text-lg font-extrabold">🔔 {pending.agentName} wants in</div>
           <p className="mt-0.5 text-sm text-zinc-400">{pending.purpose||'Control this desktop'}</p>
         </div>
         <div className="relative grid h-10 w-10 place-items-center text-[11px] font-bold text-zinc-400">

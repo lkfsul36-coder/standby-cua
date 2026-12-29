@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.10
+
+- Approval popup must appear: pairing an agent now immediately pops the approval invite, and session_request waits for the owner's click in the GUI instead of returning "pending" unseen. A background watcher forces the window to the front (always-on-top while pending, centred modal) and plays a sound on every fresh approval request, even if the window was hidden in the tray. Closing the window now hides to tray (Quit in tray menu) so standby popups keep working.
+- Sound notifications (Settings toggle, default on): approval request, tunnel Connected, tunnel error.
+- System tray connected status: tray icon ring is green when tunnel Connected ✓, amber while starting/downloading or approval waiting, red on error, grey idle; tooltip (and macOS menu-bar title) says the exact status/URL. Tray menu: Open / Lock all agents / Quit.
+
 ## 0.3.9
 
 - Tunnel status is now clear and verified: the Tunnel page (and Home) shows a big status card — Downloading cloudflared with a real progress bar only while it actually downloads (never when already present), Starting while waiting, green Connected ✓ only after cloudflared logs that Cloudflare registered the connection, or red Not connected with the real reason if cloudflared exits. Copy prompt now waits for verified Connected instead of trusting a saved URL. Removed the confusing "(downloading cloudflared if needed)" message.

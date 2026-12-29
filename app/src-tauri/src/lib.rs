@@ -116,6 +116,7 @@ fn get_state() -> Value {
         "tunnelChoice": read_json("config.json", json!({}))["tunnelChoice"],
         "firstRunDone": read_json("config.json", json!({}))["firstRunDone"] == true,
         "autoCheckUpdates": read_json("config.json", json!({}))["autoCheckUpdates"] != false,
+        "soundNotifications": read_json("config.json", json!({}))["soundNotifications"] != false,
         "pending": if pending.is_null() || pending["agentId"].is_null() { Value::Null } else { pending },
     })
 }
@@ -136,6 +137,10 @@ fn pair_code() -> String {
 #[tauri::command]
 fn decide_approval(id: String, accept: bool, mode: String, minutes: i64) {
     write_json("approval-request.json", &json!({}));
+    // Wake a session_request waiting in the server (approval_dialog).
+    write_json("approval-decision.json", &json!({"agentId": id,
+        "choice": if accept { json!(if minutes <= 0 { json!("forever") } else { json!(minutes) }) } else { Value::Null },
+        "mode": mode}));
     if !accept { audit("approval", &format!("declined {id}")); return; }
     let mut list = agents();
     for a in &mut list { if a["id"] == id {
@@ -405,6 +410,12 @@ async fn save_named_tunnel(token: String, hostname: String) -> Result<(), String
     Ok(())
 }
 #[tauri::command]
+fn set_sound_notifications(on: bool) {
+    let mut cfg = read_json("config.json", json!({})); cfg["soundNotifications"] = json!(on);
+    write_json("config.json", &cfg);
+    if on { play_sound("connected"); }
+}
+#[tauri::command]
 fn set_auto_check_updates(on: bool) {
     let mut cfg = read_json("config.json", json!({})); cfg["autoCheckUpdates"] = json!(on);
     write_json("config.json", &cfg);
@@ -435,6 +446,134 @@ fn open_audit_log() {
     { let _ = std::process::Command::new("xdg-open").arg(&p).spawn(); }
 }
 
+
+// ---- sound + tray status + approval popup watcher ----
+// Ethan paired Muse and saw no popup: the invite only rendered
+// inside the main window, which may be hidden in the tray, with no
+// sound and no tray indication. This watcher polls the shared state
+// files and, on a fresh approval request, forces the window to the
+// front (always-on-top while pending) and plays a sound. Tunnel
+// status drives the tray icon colour + tooltip, with a sound on
+// Connected / error.
+fn sound_enabled() -> bool { read_json("config.json", json!({}))["soundNotifications"] != false }
+fn play_sound(kind: &str) {
+    if !sound_enabled() { return; }
+    let notes: &[(u32, u32)] = match kind {
+        "approval" => &[(880, 180), (1175, 180), (880, 260)],
+        "connected" => &[(784, 140), (1047, 220)],
+        _ => &[(392, 300)],
+    };
+    #[cfg(target_os = "windows")]
+    {
+        let script = notes.iter().map(|(f, d)| format!("[console]::beep({f},{d})"))
+            .collect::<Vec<_>>().join(";Start-Sleep -Milliseconds 60;");
+        let mut cmd = std::process::Command::new("powershell.exe");
+        cmd.args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &script])
+            .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+        hide_console(&mut cmd);
+        let _ = cmd.spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let f = if kind == "error" { "/System/Library/Sounds/Basso.aiff" } else { "/System/Library/Sounds/Glass.aiff" };
+        let _ = std::process::Command::new("afplay").arg(f)
+            .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        let _ = notes;
+        for player in ["paplay", "aplay"] {
+            if std::process::Command::new(player)
+                .arg("/usr/share/sounds/freedesktop/stereo/bell.oga")
+                .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
+                .spawn().is_ok() { break; }
+        }
+    }
+}
+fn tray_icon(status: &str) -> tauri::image::Image<'static> {
+    // Standby ring in status colour + white bar, drawn as raw RGBA so
+    // no extra image assets are needed: green connected, amber
+    // starting/downloading/approval, red error, grey idle/locked.
+    let color: [u8; 4] = match status {
+        "connected" => [34, 197, 94, 255],
+        "starting" | "downloading" | "approval" => [245, 158, 11, 255],
+        "error" => [239, 68, 68, 255],
+        _ => [161, 161, 170, 255],
+    };
+    let size = 32i32;
+    let mut rgba = Vec::with_capacity((size * size * 4) as usize);
+    for y in 0..size { for x in 0..size {
+        let (dx, dy) = (x - 16, y - 16);
+        let dist = ((dx * dx + dy * dy) as f32).sqrt();
+        let ring = (10.0..=14.0).contains(&dist) && !(dx.abs() <= 3 && dy < -6);
+        let bar = dx.abs() <= 2 && (-14..=-2).contains(&dy);
+        if bar { rgba.extend_from_slice(&[255, 255, 255, 255]); }
+        else if ring { rgba.extend_from_slice(&color); }
+        else { rgba.extend_from_slice(&[0, 0, 0, 0]); }
+    }}
+    tauri::image::Image::new_owned(rgba, size as u32, size as u32)
+}
+fn spawn_status_watcher(app: tauri::AppHandle) {
+    std::thread::spawn(move || {
+        use tauri::Manager;
+        let mut prev_tunnel = String::new();
+        let mut prev_pending = String::new();
+        let mut first = true;
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let t = read_json("tunnel.json", json!({}));
+            let status = t["status"].as_str().unwrap_or("idle").to_string();
+            let url = t["url"].as_str().unwrap_or("").to_string();
+            let req = read_json("approval-request.json", json!({}));
+            let pending_key = if req["agentId"].is_null() { String::new() }
+                else { format!("{}:{}", req["agentId"].as_str().unwrap_or(""), req["requested"].as_str().unwrap_or("")) };
+            let pending_fresh = !pending_key.is_empty()
+                && now_s() - req["requested"].as_str().and_then(parse_iso).unwrap_or(0) <= 90;
+            // Tray icon + tooltip always reflect real status.
+            let (icon_status, tip) = if pending_fresh {
+                ("approval", format!("standby-cua — APPROVAL WAITING: {} wants in. Click to decide.",
+                    req["agentName"].as_str().unwrap_or("agent")))
+            } else { match status.as_str() {
+                "connected" => ("connected", format!("standby-cua — Tunnel Connected ✓ {url}")),
+                "downloading" => ("downloading", format!("standby-cua — Downloading cloudflared… {}%",
+                    t["progress"].as_u64().unwrap_or(0))),
+                "starting" => ("starting", "standby-cua — Tunnel starting…".to_string()),
+                "error" => ("error", format!("standby-cua — Tunnel NOT connected: {}",
+                    t["message"].as_str().unwrap_or("see app"))),
+                _ => ("idle", "standby-cua — locked by default, no tunnel".to_string()),
+            }};
+            if let Some(tray) = app.tray_by_id("standby-cua") {
+                let _ = tray.set_icon(Some(tray_icon(icon_status)));
+                let _ = tray.set_tooltip(Some(tip.as_str()));
+                #[cfg(target_os = "macos")]
+                let _ = tray.set_title(Some(match icon_status {
+                    "connected" => "Connected ✓", "approval" => "Approval?",
+                    "starting" | "downloading" => "Starting…", "error" => "Not connected", _ => "",
+                }));
+            }
+            if pending_fresh && pending_key != prev_pending {
+                // MUST appear: show, unminimize, focus, stay on top.
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.show(); let _ = w.unminimize();
+                    let _ = w.set_always_on_top(true); let _ = w.set_focus();
+                }
+                play_sound("approval");
+                audit("approval", "popup forced to front + sound");
+            }
+            if !pending_fresh && !prev_pending.is_empty() {
+                if let Some(w) = app.get_webview_window("main") { let _ = w.set_always_on_top(false); }
+            }
+            if !first && status != prev_tunnel {
+                if status == "connected" { play_sound("connected"); }
+                else if status == "error" { play_sound("error"); }
+            }
+            prev_pending = if pending_fresh { pending_key } else { String::new() };
+            prev_tunnel = status;
+            first = false;
+        }
+    });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -452,28 +591,55 @@ pub fn run() {
                     }
                 }
             }
-            // Own tray icon (app logo), like WARP: click shows the window.
+            // Own tray icon, like WARP: colour = tunnel/approval
+            // status (watcher updates it), click shows the window,
+            // right-click menu Open / Lock all / Quit. Closing the
+            // window hides to tray so approval popups can still appear.
+            use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
             use tauri::tray::TrayIconBuilder;
             use tauri::Manager;
-            let icon = app.default_window_icon().cloned();
-            let mut tray = TrayIconBuilder::with_id("standby-cua")
+            let open = MenuItem::with_id(app, "open", "Open standby-cua", true, None::<&str>)?;
+            let lock = MenuItem::with_id(app, "lock", "Lock all agents", true, None::<&str>)?;
+            let sep = PredefinedMenuItem::separator(app)?;
+            let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&open, &lock, &sep, &quit])?;
+            TrayIconBuilder::with_id("standby-cua")
+                .icon(tray_icon("idle"))
                 .tooltip("standby-cua - locked by default")
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "open" => { if let Some(w) = app.get_webview_window("main") {
+                        let _ = w.show(); let _ = w.unminimize(); let _ = w.set_focus(); } }
+                    "lock" => { for a in agents() { revoke(a["id"].as_str().unwrap_or("")); }
+                        audit("lock-all", "from tray"); }
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
                 .on_tray_icon_event(|tray, event| {
                     if let tauri::tray::TrayIconEvent::Click { .. } = event {
                         if let Some(w) = tray.app_handle().get_webview_window("main") {
-                            let _ = w.show(); let _ = w.set_focus();
+                            let _ = w.show(); let _ = w.unminimize(); let _ = w.set_focus();
                         }
                     }
-                });
-            if let Some(icon) = icon { tray = tray.icon(icon); }
-            tray.build(app)?;
+                })
+                .build(app)?;
+            spawn_status_watcher(app.handle().clone());
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Standby means standby: close hides to tray, watcher and
+            // approval popups keep working. Quit is in the tray menu.
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
         })
         .invoke_handler(tauri::generate_handler![
             get_state, pair_code, decide_approval, lock_all, revoke_agent,
             remove_agent, rename_agent, set_mode, set_reduce_animations,
             set_tunnel_choice, start_quick_tunnel, save_named_tunnel, open_audit_log,
-            set_auto_check_updates, open_update
+            set_auto_check_updates, open_update, set_sound_notifications
         ])
         .run(tauri::generate_context!())
         .expect("error while running standby-cua GUI");
