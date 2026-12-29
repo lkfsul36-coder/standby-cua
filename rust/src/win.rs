@@ -3,7 +3,8 @@
 #![allow(non_snake_case, dead_code)]
 use serde_json::{json, Value};
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::OnceLock;
 
 type H = *mut c_void;
 const NULL: H = std::ptr::null_mut();
@@ -43,7 +44,7 @@ const NULL: H = std::ptr::null_mut();
     fn SetLayeredWindowAttributes(h: H, key: u32, alpha: u8, flags: u32) -> i32;
     fn SetWindowPos(h: H, after: H, x: i32, y: i32, w: i32, ht: i32, flags: u32) -> i32;
     fn GetClientRect(h: H, r: *mut Rect) -> i32;
-    fn MessageBeep(ty: u32) -> i32;
+    fn MessageBeep(ty: u32) -> i32; fn UpdateWindow(h: H) -> i32;
 }
 #[link(name = "gdi32")] extern "system" {
     fn CreateCompatibleDC(dc: H) -> H; fn CreateCompatibleBitmap(dc: H, w: i32, h: i32) -> H;
@@ -56,6 +57,7 @@ const NULL: H = std::ptr::null_mut();
     fn SetTextColor(dc: H, c: u32) -> u32; fn SetBkMode(dc: H, m: i32) -> i32;
     fn DrawTextW(dc: H, text: *const u16, n: i32, r: *mut Rect, fmt: u32) -> i32;
     fn CreateFontW(h: i32, w: i32, esc: i32, orient: i32, weight: i32, italic: u32, ul: u32, so: u32, cs: u32, op: u32, cp: u32, q: u32, pf: u32, face: *const u16) -> H;
+    fn Polygon(dc: H, pts: *const Point, n: i32) -> i32; fn Ellipse(dc: H, l: i32, t: i32, r: i32, b: i32) -> i32;
 }
 #[link(name = "kernel32")] extern "system" {
     fn GetModuleHandleW(name: *const u16) -> H;
@@ -146,9 +148,20 @@ pub fn screen() -> (i64, i64, i64, i64, Value) {
         (x as i64, y as i64, w as i64, h as i64, json!(mons))
     }
 }
-pub fn screenshot(region: Option<(i64, i64, i64, i64)>, scale: Option<f64>, quality: i64, max_width: i64) -> Result<(Vec<u8>, &'static str), String> {
+static BOUNDS: [AtomicI64; 4] = [AtomicI64::new(0), AtomicI64::new(0), AtomicI64::new(0), AtomicI64::new(0)];
+static BOUNDS_AT: AtomicU64 = AtomicU64::new(0);
+pub fn screen_bounds() -> (i64, i64, i64, i64) {
     dpi();
-    let (sx, sy, sw, sh, _) = screen();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    if BOUNDS[2].load(Ordering::Relaxed) > 0 && now.saturating_sub(BOUNDS_AT.load(Ordering::Relaxed)) < 2000 {
+        return (BOUNDS[0].load(Ordering::Relaxed), BOUNDS[1].load(Ordering::Relaxed), BOUNDS[2].load(Ordering::Relaxed), BOUNDS[3].load(Ordering::Relaxed));
+    }
+    let b = unsafe { (GetSystemMetrics(76) as i64, GetSystemMetrics(77) as i64, GetSystemMetrics(78) as i64, GetSystemMetrics(79) as i64) };
+    for (i, v) in [b.0, b.1, b.2, b.3].iter().enumerate() { BOUNDS[i].store(*v, Ordering::Relaxed); }
+    BOUNDS_AT.store(now, Ordering::Relaxed); b
+}
+pub fn screenshot(region: Option<(i64, i64, i64, i64)>, scale: Option<f64>, quality: i64, max_width: i64) -> Result<(Vec<u8>, &'static str), String> {
+    let (sx, sy, sw, sh) = screen_bounds();
     let (x, y, w, h) = region.unwrap_or((sx, sy, sw, sh));
     if w <= 0 || h <= 0 || w > 16384 || h > 16384 { return Err("bad region".into()); }
     let mut sc = scale.unwrap_or(0.0);
@@ -168,41 +181,45 @@ pub fn screenshot(region: Option<(i64, i64, i64, i64)>, scale: Option<f64>, qual
         result.map(|b| (b, "image/jpeg"))
     }
 }
+static JPEG_CLSID: OnceLock<Guid> = OnceLock::new();
+unsafe fn jpeg_clsid() -> Guid {
+    *JPEG_CLSID.get_or_init(|| unsafe {
+        let mut token: usize = 0;
+        let input = GdiplusStartupInput { version: 1, callback: NULL, suppress_bg: 0, suppress_ext: 0 };
+        GdiplusStartup(&mut token, &input, NULL); // token intentionally kept for process life
+        let (mut num, mut size) = (0u32, 0u32);
+        GdipGetImageEncodersSize(&mut num, &mut size);
+        let mut buf = vec![0u8; size as usize];
+        GdipGetImageEncoders(num, size, buf.as_mut_ptr());
+        let mut clsid = Guid { d1: 0xb96b3caf, d2: 0x0728, d3: 0x11d3, d4: [0x9d, 0x7b, 0x00, 0x00, 0xf8, 0x1e, 0xf3, 0x2e] };
+        for i in 0..num as usize {
+            let base = buf.as_ptr().add(i * 104);
+            let mime_ptr = *(base.add(16 + 16 + 8 * 4) as *const *const u16);
+            if !mime_ptr.is_null() {
+                let mime: Vec<u16> = (0..32).map(|k| *mime_ptr.add(k)).take_while(|&c| c != 0).collect();
+                if String::from_utf16_lossy(&mime) == "image/jpeg" { clsid = *(base as *const Guid); break; }
+            }
+        }
+        clsid
+    })
+}
 unsafe fn encode_jpeg(hbmp: H, w: i32, h: i32, scale: f64, quality: u32) -> Result<Vec<u8>, String> {
-    let mut token: usize = 0;
-    let input = GdiplusStartupInput { version: 1, callback: NULL, suppress_bg: 0, suppress_ext: 0 };
-    if GdiplusStartup(&mut token, &input, NULL) != 0 { return Err("GdiplusStartup failed".into()); }
+    let clsid = jpeg_clsid();
     let mut image: H = NULL;
     if GdipCreateBitmapFromHBITMAP(hbmp, NULL, &mut image) != 0 { return Err("GdipCreateBitmapFromHBITMAP failed".into()); }
     let mut scaled: H = NULL;
     if scale != 0.0 && (scale - 1.0).abs() > 0.001 {
         let (nw, nh) = (((w as f64) * scale) as i32, ((h as f64) * scale) as i32);
-        // PixelFormat32bppARGB = 2498570
         if GdipCreateBitmapFromScan0(nw.max(1), nh.max(1), 0, 2498570, std::ptr::null_mut(), &mut scaled) == 0 {
             let mut g: H = NULL;
             if GdipGetImageGraphicsContext(scaled, &mut g) == 0 {
-                GdipSetInterpolationMode(g, 7); // HighQualityBicubic
+                GdipSetInterpolationMode(g, 3); // Bilinear (fast)
                 GdipDrawImageRectI(g, image, 0, 0, nw.max(1), nh.max(1));
                 GdipDeleteGraphics(g);
             }
         }
     }
     let use_image = if scaled.is_null() { image } else { scaled };
-    // Find JPEG encoder CLSID by mime type.
-    let (mut num, mut size) = (0u32, 0u32);
-    GdipGetImageEncodersSize(&mut num, &mut size);
-    let mut buf = vec![0u8; size as usize];
-    GdipGetImageEncoders(num, size, buf.as_mut_ptr());
-    let mut clsid = Guid { d1: 0xb96b3caf, d2: 0x0728, d3: 0x11d3, d4: [0x9d, 0x7b, 0x00, 0x00, 0xf8, 0x1e, 0xf3, 0x2e] };
-    // ImageCodecInfo layout (x64): Clsid(16) FormatID(16) CodecName* DllName* FormatDescription* FilenameExtension* MimeType* ...
-    for i in 0..num as usize {
-        let base = buf.as_ptr().add(i * 104); // sizeof(ImageCodecInfo) on x64 = 104
-        let mime_ptr = *(base.add(16 + 16 + 8 * 4) as *const *const u16);
-        if !mime_ptr.is_null() {
-            let mime: Vec<u16> = (0..32).map(|k| *mime_ptr.add(k)).take_while(|&c| c != 0).collect();
-            if String::from_utf16_lossy(&mime) == "image/jpeg" { clsid = *(base as *const Guid); break; }
-        }
-    }
     let mut stream: H = NULL;
     if CreateStreamOnHGlobal(NULL, 1, &mut stream) != 0 { return Err("CreateStreamOnHGlobal failed".into()); }
     let q = quality;
@@ -236,21 +253,37 @@ fn send(inputs: &[Input]) -> Result<(), String> {
 fn mouse(flags: u32, data: u32) -> Input { Input { ty: 0, u: InputUnion { mi: MouseInput { dx: 0, dy: 0, data, flags, time: 0, extra: 0 } } } }
 fn key_in(vk: u16, scan: u16, flags: u32) -> Input { Input { ty: 1, u: InputUnion { ki: KeyInput { vk, scan, flags, time: 0, extra: 0 } } } }
 pub fn cursor() -> (i64, i64) { dpi(); let mut p = Point::default(); unsafe { GetCursorPos(&mut p); } (p.x as i64, p.y as i64) }
-pub fn move_to(x: i64, y: i64) -> Result<(), String> {
-    dpi();
-    let (sx, sy, sw, sh, _) = screen();
+fn set_cursor(x: i64, y: i64) -> Result<(), String> {
+    let (sx, sy, sw, sh) = screen_bounds();
     if x < sx || y < sy || x >= sx + sw || y >= sy + sh { return Err(format!("coordinates out of screen: {x},{y}")); }
     if unsafe { SetCursorPos(x as i32, y as i32) } == 0 { Err(err("SetCursorPos")) } else { Ok(()) }
+}
+/// Smooth interpolated move (ease-in-out, ~60fps) so the owner can SEE
+/// where the AI cursor goes instead of it teleporting.
+pub fn move_to(x: i64, y: i64) -> Result<(), String> {
+    let (x0, y0) = cursor();
+    let dist = (((x - x0) as f64).powi(2) + ((y - y0) as f64).powi(2)).sqrt();
+    if dist < 3.0 { return set_cursor(x, y); }
+    let dur_ms = (dist * 0.22).clamp(70.0, 320.0);
+    let steps = ((dur_ms / 16.0).ceil() as i64).max(4);
+    for i in 1..=steps {
+        let t = i as f64 / steps as f64;
+        let e = if t < 0.5 { 4.0 * t * t * t } else { 1.0 - (-2.0 * t + 2.0).powi(3) / 2.0 };
+        set_cursor(x0 + ((x - x0) as f64 * e).round() as i64, y0 + ((y - y0) as f64 * e).round() as i64)?;
+        if i < steps { unsafe { Sleep(16); } }
+    }
+    set_cursor(x, y)
 }
 pub fn click(button: &str, double: bool) -> Result<(), String> {
     let (down, up) = match button { "left" => (0x0002, 0x0004), "right" => (0x0008, 0x0010), "middle" => (0x0020, 0x0040), _ => return Err("button left/right/middle".into()) };
     for _ in 0..if double { 2 } else { 1 } {
-        send(&[mouse(down, 0)])?; unsafe { Sleep(40); } send(&[mouse(up, 0)])?; unsafe { Sleep(80); }
+        send(&[mouse(down, 0)])?; unsafe { Sleep(15); } send(&[mouse(up, 0)])?; unsafe { Sleep(25); }
     } Ok(())
 }
 pub fn drag(x1: i64, y1: i64, x2: i64, y2: i64) -> Result<(), String> {
-    move_to(x1, y1)?; unsafe { Sleep(60); } send(&[mouse(0x0002, 0)])?;
-    for i in 1..=20 { move_to(x1 + (x2 - x1) * i / 20, y1 + (y2 - y1) * i / 20)?; unsafe { Sleep(15); } }
+    move_to(x1, y1)?; unsafe { Sleep(25); } send(&[mouse(0x0002, 0)])?;
+    let steps = ((((x2-x1) as f64).powi(2) + ((y2-y1) as f64).powi(2)).sqrt() / 40.0).clamp(8.0, 24.0) as i64;
+    for i in 1..=steps { set_cursor(x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps)?; unsafe { Sleep(9); } }
     send(&[mouse(0x0004, 0)])
 }
 pub fn scroll(amount: i64) -> Result<(), String> {
@@ -258,8 +291,13 @@ pub fn scroll(amount: i64) -> Result<(), String> {
     send(&[mouse(0x0800, (amount * 120) as i32 as u32)])
 }
 pub fn type_text(text: &str) -> Result<(), String> {
-    for unit in text.encode_utf16() {
-        send(&[key_in(0, unit, 0x0004), key_in(0, unit, 0x0004 | 0x0002)])?; // KEYEVENTF_UNICODE
+    // Batch 16 UTF-16 units per SendInput (visible typing, far fewer syscalls).
+    let units: Vec<u16> = text.encode_utf16().collect();
+    for chunk in units.chunks(16) {
+        let mut inputs = Vec::with_capacity(chunk.len() * 2);
+        for &unit in chunk { inputs.push(key_in(0, unit, 0x0004)); inputs.push(key_in(0, unit, 0x0004 | 0x0002)); }
+        send(&inputs)?;
+        if units.len() > 16 { unsafe { Sleep(6); } }
     } Ok(())
 }
 pub fn vk_for(key: &str) -> Result<u16, String> {
@@ -601,9 +639,15 @@ fn overlay_loop() {
         let hwnd = CreateWindowExW(0x00080000 | 0x00000008 | 0x00000080 | 0x00000020,
             class.as_ptr(), wide("standby-cua").as_ptr(), 0x80000000 | 0x10000000,
             sx as i32, sy as i32, sw as i32, sh as i32, NULL, NULL, GetModuleHandleW(std::ptr::null()), NULL);
-        if hwnd.is_null() { return; }
+        if hwnd.is_null() {
+            let _ = std::fs::write(crate::home().join("overlay-error.txt"), err("CreateWindowExW overlay"));
+            return;
+        }
         SetLayeredWindowAttributes(hwnd, 0x000000, 255, 0x00000001); // color key black = transparent
-        SetTimer(hwnd, 1, 200, NULL);
+        ShowWindow(hwnd, 5); // SW_SHOW
+        SetWindowPos(hwnd, -1isize as H, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); // TOPMOST|NOMOVE|NOSIZE|NOACTIVATE
+        UpdateWindow(hwnd);
+        SetTimer(hwnd, 1, 33, NULL); // ~30fps cursor follow, partial repaint only
         let mut msg: Msg = std::mem::zeroed();
         while GetMessageW(&mut msg, NULL, 0, 0) > 0 { TranslateMessage(&msg); DispatchMessageW(&msg); }
     }
@@ -611,14 +655,30 @@ fn overlay_loop() {
 extern "system" fn overlay_proc(hwnd: H, message: u32, w: usize, l: isize) -> isize {
     unsafe {
         match message {
-            0x0113 => { // WM_TIMER: quit when nothing active; repaint otherwise
-                let guide = read_home_json("guide.json");
-                let prog = read_home_json("guide-progress.json");
-                let control = read_home_json("control.json");
-                let guide_active = guide["id"].is_string() && prog["status"] == "showing";
-                let control_active = control["active"] == true;
-                if !guide_active && !control_active { DestroyWindow(hwnd); }
-                else { InvalidateRect(hwnd, std::ptr::null(), 1); }
+            0x0113 => { // WM_TIMER ~30fps: follow cursor (partial repaint), check state 2x/s
+                static TICK: AtomicU64 = AtomicU64::new(0);
+                static LAST: [AtomicI64; 2] = [AtomicI64::new(-9999), AtomicI64::new(-9999)];
+                static STATE_HASH: AtomicU64 = AtomicU64::new(0);
+                let tick = TICK.fetch_add(1, Ordering::Relaxed);
+                if tick % 15 == 0 {
+                    let guide = read_home_json("guide.json");
+                    let prog = read_home_json("guide-progress.json");
+                    let control = read_home_json("control.json");
+                    let guide_active = guide["id"].is_string() && prog["status"] == "showing";
+                    let control_active = control["active"] == true;
+                    if !guide_active && !control_active { DestroyWindow(hwnd); return 0; }
+                    let h = format!("{guide}{prog}{control}").bytes().fold(1469598103934665603u64, |a, b| (a ^ b as u64).wrapping_mul(1099511628211));
+                    if STATE_HASH.swap(h, Ordering::Relaxed) != h { InvalidateRect(hwnd, std::ptr::null(), 1); }
+                }
+                let (cx, cy) = cursor();
+                let (lx, ly) = (LAST[0].load(Ordering::Relaxed), LAST[1].load(Ordering::Relaxed));
+                if (cx - lx).abs() > 1 || (cy - ly).abs() > 1 {
+                    let (sx, sy, _, _) = screen_bounds();
+                    let r = Rect { l: (lx.min(cx) - sx - 56) as i32, t: (ly.min(cy) - sy - 56) as i32,
+                                   r: (lx.max(cx) - sx + 72) as i32, b: (ly.max(cy) - sy + 84) as i32 };
+                    LAST[0].store(cx, Ordering::Relaxed); LAST[1].store(cy, Ordering::Relaxed);
+                    InvalidateRect(hwnd, &r, 1);
+                }
                 0
             }
             0x000F => { // WM_PAINT
@@ -657,6 +717,39 @@ extern "system" fn overlay_proc(hwnd: H, message: u32, w: usize, l: isize) -> is
                         DrawTextW(dc, t.as_ptr(), -1, &mut card, 0x0010 | 0x0000); // DT_WORDBREAK
                         SelectObject(dc, old_font); DeleteObject(font);
                     }
+                }
+                // Agent pill (top centre) + big orange AI cursor at the real pointer.
+                {
+                    let control = read_home_json("control.json");
+                    let agent = control["agent"].as_str().unwrap_or("AI");
+                    let mode = control["mode"].as_str().unwrap_or("control");
+                    let label = format!("● {agent} · {mode}");
+                    let pw = 300.min(client.r - 40);
+                    let mut pill = Rect { l: (client.r - pw) / 2, t: 14, r: (client.r + pw) / 2, b: 54 };
+                    let brush = CreateSolidBrush(0x00007FFF);
+                    FillRect(dc, &pill, brush); DeleteObject(brush);
+                    let font = CreateFontW(-19, 0, 0, 0, 700, 0, 0, 0, 0, 0, 0, 0, 0, wide("Segoe UI").as_ptr());
+                    let old_font = SelectObject(dc, font);
+                    SetTextColor(dc, 0x00FFFFFF); SetBkMode(dc, 1);
+                    let t = wide(&label);
+                    DrawTextW(dc, t.as_ptr(), -1, &mut pill, 0x0001 | 0x0004 | 0x0020); // CENTER|VCENTER|SINGLELINE
+                    SelectObject(dc, old_font); DeleteObject(font);
+                    let (cx, cy) = cursor();
+                    let (px, py) = ((cx - sx) as i32, (cy - sy) as i32);
+                    let ring_pen = CreatePen(0, 3, 0x00007FFF);
+                    let op = SelectObject(dc, ring_pen);
+                    Ellipse(dc, px - 16, py - 16, px + 16, py + 16);
+                    let fill = CreateSolidBrush(0x00007FFF);
+                    let ob = SelectObject(dc, fill);
+                    let white = CreatePen(0, 2, 0x00FFFFFF);
+                    let op2 = SelectObject(dc, white);
+                    let pts = [Point{x:px,y:py}, Point{x:px,y:py+30}, Point{x:px+9,y:py+22},
+                               Point{x:px+14,y:py+36}, Point{x:px+20,y:py+33}, Point{x:px+15,y:py+20},
+                               Point{x:px+26,y:py+20}];
+                    Polygon(dc, pts.as_ptr(), pts.len() as i32);
+                    SelectObject(dc, op2); DeleteObject(white);
+                    SelectObject(dc, ob); DeleteObject(fill);
+                    SelectObject(dc, op); DeleteObject(ring_pen);
                 }
                 SelectObject(dc, old_pen); SelectObject(dc, old_brush); DeleteObject(pen);
                 EndPaint(hwnd, &ps);

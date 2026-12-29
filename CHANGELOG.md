@@ -1,3 +1,9 @@
+## 0.3.15
+- Speed: screenshot image sent once as MCP image content (was duplicated base64 in text + structuredContent); defaults 1024px/q55; GDI+ startup + JPEG encoder cached; bilinear downscale; screen bounds cached; input tools return a verification screenshot by default (opt out return_screenshot=false), saving a round-trip; shorter click/key/poll delays; batched typing.
+- Orange AI cursor actually drawn now (arrow + ring following the real pointer at ~30fps, partial repaint) plus orange frame and agent/mode pill; overlay forced topmost/shown.
+- Mouse moves smooth-interpolate with ease-in-out instead of teleporting, so the owner sees where the AI goes.
+- Live feedback: screenshot if_hash dedup (unchanged = no image, poll ~1/s) and GET /stream MJPEG (approved token only, changed frames only, fps/max_width/quality params) for stream-capable clients.
+
 ## 0.3.14
 - Fix Telegram approval compile errors (E0521/E0061); Windows cargo check passes.
 

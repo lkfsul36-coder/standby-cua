@@ -1,6 +1,6 @@
 [package]
 name="standby-cua-app"
-version="0.3.14"
+version="0.3.15"
 edition="2021"
 license="MIT"
 description="standby-cua desktop GUI (Tauri v2 + React + shadcn/ui)"

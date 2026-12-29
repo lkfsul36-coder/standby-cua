@@ -1,6 +1,6 @@
 [package]
 name = "standby-cua"
-version = "0.3.14"
+version = "0.3.15"
 edition = "2021"
 license = "MIT"
 description = "Approval-gated standby computer-use MCP server (Rust rewrite)"

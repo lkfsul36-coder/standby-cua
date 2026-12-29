@@ -207,7 +207,8 @@ fn b64(data: &[u8]) -> String {
         for i in 0..4 { s.push(if i <= c.len() { T[(n >> (18 - 6*i)) as usize & 63] as char } else { '=' }); }
     } s
 }
-fn screenshot(region: Option<(i64,i64,i64,i64)>) -> Result<Vec<u8>, String> { screenshot_opts(region, None, 70, 1280).map(|(b, _)| b) }
+fn screenshot(region: Option<(i64,i64,i64,i64)>) -> Result<Vec<u8>, String> { screenshot_opts(region, None, 55, 1024).map(|(b, _)| b) }
+fn frame_hash(img: &[u8]) -> String { sha(&String::from_utf8_lossy(img))[..16].to_string() }
 fn screenshot_opts(region: Option<(i64,i64,i64,i64)>, scale: Option<f64>, quality: i64, max_width: i64) -> Result<(Vec<u8>, &'static str), String> {
     #[cfg(target_os = "windows")]
     { return win::screenshot(region, scale, quality, max_width); }
@@ -549,16 +550,20 @@ fn call_tool(name: &str, a: &Value, agent: &Value) -> Result<Value, String> {
         "screenshot" => {
             let region = if a["w"].is_number() && a["h"].is_number() { Some((gi(a,"x"), gi(a,"y"), gi(a,"w"), gi(a,"h"))) } else { None };
             let (img, mime) = screenshot_opts(region, a["scale"].as_f64(),
-                a["quality"].as_i64().unwrap_or(70), a["max_width"].as_i64().unwrap_or(1280))?;
-            Ok(json!({"image": b64(&img), "mime": mime}))
+                a["quality"].as_i64().unwrap_or(55), a["max_width"].as_i64().unwrap_or(1024))?;
+            let hash = frame_hash(&img);
+            if a["if_hash"].as_str() == Some(hash.as_str()) {
+                return Ok(json!({"unchanged": true, "frame_hash": hash, "mime": mime}));
+            }
+            Ok(json!({"image": b64(&img), "mime": mime, "frame_hash": hash, "bytes": img.len()}))
         }
         "window_screenshot" => {
             if is_mac() { return Err(unsup(name, "use screenshot (full/region) on macOS.")); }
             for w in window_list()?["windows"].as_array().cloned().unwrap_or_default() {
                 if w["hwnd"].as_i64() == a["hwnd"].as_i64() {
                     let (img, mime) = screenshot_opts(Some((gi(&w,"x"), gi(&w,"y"), gi(&w,"w"), gi(&w,"h"))),
-                        a["scale"].as_f64(), a["quality"].as_i64().unwrap_or(70), a["max_width"].as_i64().unwrap_or(1280))?;
-                    return Ok(json!({"image": b64(&img), "mime": mime, "window": w}));
+                        a["scale"].as_f64(), a["quality"].as_i64().unwrap_or(55), a["max_width"].as_i64().unwrap_or(1024))?;
+                    return Ok(json!({"image": b64(&img), "mime": mime, "frame_hash": frame_hash(&img), "bytes": img.len(), "window": w}));
                 } }
             Err("window not found".into())
         }
@@ -581,7 +586,7 @@ fn call_tool(name: &str, a: &Value, agent: &Value) -> Result<Value, String> {
             let double = a["double"] == true;
             if is_win() {
                 #[cfg(target_os = "windows")]
-                { if a["x"].is_number() { win::move_to(gi(a,"x"), gi(a,"y"))?; std::thread::sleep(Duration::from_millis(60)); }
+                { if a["x"].is_number() { win::move_to(gi(a,"x"), gi(a,"y"))?; std::thread::sleep(Duration::from_millis(10)); }
                   win::click(btn, double)?; }
             } else if is_mac() {
                 if btn == "middle" { return Err(unsup("middle click on macOS", "cliclick has no middle click.")); }
@@ -612,12 +617,12 @@ fn call_tool(name: &str, a: &Value, agent: &Value) -> Result<Value, String> {
         "type_text" => { let text: String = gs(a,"text").chars().take(2000).collect();
             #[cfg(target_os = "windows")] win::type_text(&text)?;
             if is_mac() { osa(&format!("tell application \"System Events\" to keystroke {}", serde_json::to_string(&text).unwrap()))?; }
-            else if !is_win() { xdotool(&["type","--delay","10","--",&text])?; }
+            else if !is_win() { xdotool(&["type","--delay","2","--",&text])?; }
             audit(name, &format!("len={}", text.len()), Some(agent)); Ok(json!({"ok": true})) }
         "key_press" => { let key = gs(a,"key").to_lowercase();
             if is_win() {
                 #[cfg(target_os = "windows")]
-                { let vk = win::vk_for(&key)?; win::key(vk, false)?; std::thread::sleep(Duration::from_millis(40)); win::key(vk, true)?; }
+                { let vk = win::vk_for(&key)?; win::key(vk, false)?; std::thread::sleep(Duration::from_millis(10)); win::key(vk, true)?; }
             } else if is_mac() {
                 let codes = [("enter",36),("return",36),("esc",53),("escape",53),("tab",48),("space",49),("backspace",51),("delete",117),("home",115),("end",119),("pageup",116),("pagedown",121),("up",126),("down",125),("left",123),("right",124)];
                 if let Some((_, c)) = codes.iter().find(|(k,_)| *k == key) {
@@ -634,7 +639,7 @@ fn call_tool(name: &str, a: &Value, agent: &Value) -> Result<Value, String> {
                 if keys.is_empty() || keys.len() > 5 { return Err("keys 1-5".into()); }
                 #[cfg(target_os = "windows")]
                 { let vks: Vec<u16> = keys.iter().map(|k| win::vk_for(k)).collect::<Result<_,_>>()?;
-                  for v in &vks { win::key(*v, false)?; std::thread::sleep(Duration::from_millis(30)); }
+                  for v in &vks { win::key(*v, false)?; std::thread::sleep(Duration::from_millis(6)); }
                   for v in vks.iter().rev() { win::key(*v, true)?; } }
             } else if is_mac() {
                 let mods = [("ctrl","control down"),("control","control down"),("alt","option down"),("option","option down"),("shift","shift down"),("cmd","command down"),("command","command down"),("win","command down")];
@@ -677,7 +682,7 @@ fn call_tool(name: &str, a: &Value, agent: &Value) -> Result<Value, String> {
               let end = std::time::Instant::now() + Duration::from_millis(timeout);
               while std::time::Instant::now() < end {
                   if win::uia_has_text(gs(a,"text")) { return Ok(json!({"found": true})); }
-                  std::thread::sleep(Duration::from_millis(300));
+                  std::thread::sleep(Duration::from_millis(100));
               }
               return Ok(json!({"found": false})); }
             #[allow(unreachable_code)]
@@ -706,7 +711,7 @@ fn call_tool(name: &str, a: &Value, agent: &Value) -> Result<Value, String> {
                         if w["title"].as_str().unwrap_or("").to_lowercase().contains(&title) {
                             return Ok(json!({"found": true, "window": w})); } }
                 } else { break; }
-                std::thread::sleep(Duration::from_millis(500));
+                std::thread::sleep(Duration::from_millis(150));
             }
             Ok(json!({"found": false}))
         }
@@ -901,9 +906,24 @@ fn mcp(req: &Value, agent: &Value) -> Value {
             let name = req["params"]["name"].as_str().unwrap_or("");
             match call_tool(name, &req["params"]["arguments"], agent) {
                 Ok(r) => {
+                    // Screenshot: send image ONCE as MCP image content (was duplicated
+                    // base64 in text + structuredContent = 2x tunnel traffic).
+                    if let Some(img) = r["image"].as_str() {
+                        let mut meta = r.clone();
+                        if let Some(o) = meta.as_object_mut() { o.remove("image"); }
+                        return ok(json!({"content": [
+                            {"type":"image","data": img, "mimeType": r["mime"].as_str().unwrap_or("image/jpeg")},
+                            {"type":"text","text": meta.to_string()}],
+                            "structuredContent": meta, "isError": false}));
+                    }
                     let mut content = vec![json!({"type":"text","text": r.to_string()})];
-                    if req["params"]["arguments"]["return_screenshot"] == true && name != "screenshot" {
-                        if let Ok((img, mime)) = screenshot_opts(None, None, 70, 1280) {
+                    // Verify every visible action by default (saves a round-trip);
+                    // opt out with return_screenshot=false.
+                    let verify = req["params"]["arguments"]["return_screenshot"].as_bool()
+                        .unwrap_or(INPUT.contains(&name) || name == "open_app");
+                    if verify && name != "screenshot" {
+                        std::thread::sleep(Duration::from_millis(120)); // let UI settle
+                        if let Ok((img, mime)) = screenshot_opts(None, None, 50, 960) {
                             content.push(json!({"type":"image","data": b64(&img), "mimeType": mime}));
                         }
                     }
@@ -930,6 +950,37 @@ fn handle(mut stream: TcpStream) {
         if let Some(v) = h.splitn(2, ':').nth(1) { if hl.starts_with("x-cua-token:") { token = v.trim().into(); } }
     }
     let mut body = vec![0u8; len.min(4_000_000)]; let _ = reader.read_exact(&mut body);
+    if method == "GET" && path.starts_with("/stream") {
+        // MJPEG video feedback for clients that can consume a stream.
+        // Approved agents only; only changed frames are sent.
+        let Some(agent) = resolve(&token) else {
+            let _ = write!(stream, "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"); return; };
+        if !approved(&agent) {
+            let _ = write!(stream, "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"); return; }
+        let q = |k: &str, d: i64| path.split(['?', '&']).find_map(|p| p.strip_prefix(&format!("{k}=")))
+            .and_then(|v| v.parse().ok()).unwrap_or(d);
+        let fps = q("fps", 5).clamp(1, 15) as u64;
+        let width = q("max_width", 960).clamp(320, 1920);
+        let quality = q("quality", 50).clamp(20, 85);
+        if write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: multipart/x-mixed-replace; boundary=frame\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n").is_err() { return; }
+        let mut last = String::new();
+        loop {
+            if !approved(&agent) { break; }
+            match screenshot_opts(None, None, quality, width) {
+                Ok((img, _)) => {
+                    let h = frame_hash(&img);
+                    if h != last {
+                        last = h;
+                        if write!(stream, "--frame\r\nContent-Type: image/jpeg\r\nContent-Length: {}\r\n\r\n", img.len()).is_err() { break; }
+                        if stream.write_all(&img).is_err() || write!(stream, "\r\n").is_err() || stream.flush().is_err() { break; }
+                    }
+                }
+                Err(_) => break,
+            }
+            std::thread::sleep(Duration::from_millis(1000 / fps));
+        }
+        return;
+    }
     let req: Value = serde_json::from_slice(&body).unwrap_or(json!({}));
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let (code, resp) = match (method, path) {
@@ -941,7 +992,7 @@ fn handle(mut stream: TcpStream) {
             None => (401, json!({"jsonrpc":"2.0","id":req["id"],"error":{"code":-32001,
                 "message":"unauthorized: pair first (POST /pair with the owner's 6-digit code), then send X-CUA-Token"}})),
         },
-        _ => (404, json!({"error": "not found: GET /health, POST /pair, POST /mcp"})),
+        _ => (404, json!({"error": "not found: GET /health, GET /stream (MJPEG, approved token), POST /pair, POST /mcp"})),
     };
     let payload = resp.to_string();
     let _ = write!(stream, "HTTP/1.1 {code} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}", payload.len());
