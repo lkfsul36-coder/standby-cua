@@ -14,6 +14,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[cfg(feature = "gui")]
 mod gui;
+#[cfg(target_os = "windows")]
+mod win;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const TOOLS_JSON: &str = include_str!("tools.json");
@@ -182,6 +184,7 @@ fn run(cmd: &[&str], input: Option<&str>) -> Result<(i32, String, String), Strin
 }
 fn unsup(what: &str, hint: &str) -> String { format!("UNSUPPORTED on this machine: {what}. {hint}") }
 fn is_mac() -> bool { cfg!(target_os = "macos") }
+fn is_win() -> bool { cfg!(target_os = "windows") }
 fn xdotool(args: &[&str]) -> Result<String, String> {
     if have(&["xdotool"]).is_none() { return Err(unsup("mouse/keyboard input", "install xdotool (X11). Wayland input is not supported yet.")); }
     let (rc, out, err) = run(&[&["xdotool"], args].concat(), None)?;
@@ -204,15 +207,17 @@ fn b64(data: &[u8]) -> String {
         for i in 0..4 { s.push(if i <= c.len() { T[(n >> (18 - 6*i)) as usize & 63] as char } else { '=' }); }
     } s
 }
-fn screenshot(region: Option<(i64,i64,i64,i64)>) -> Result<Vec<u8>, String> {
+fn screenshot(region: Option<(i64,i64,i64,i64)>) -> Result<Vec<u8>, String> { screenshot_opts(region, None, 70, 1280).map(|(b, _)| b) }
+fn screenshot_opts(region: Option<(i64,i64,i64,i64)>, scale: Option<f64>, quality: i64, max_width: i64) -> Result<(Vec<u8>, &'static str), String> {
+    #[cfg(target_os = "windows")]
+    { return win::screenshot(region, scale, quality, max_width); }
+    #[allow(unreachable_code)]
     let path = std::env::temp_dir().join(format!("cua-{}.jpg", rand_hex(4)));
     let p = path.to_string_lossy().to_string();
     let cmd: Vec<String> = if is_mac() {
         let mut c = vec!["screencapture".into(), "-x".into(), "-t".into(), "jpg".into()];
         if let Some((x,y,w,h)) = region { c.push("-R".into()); c.push(format!("{x},{y},{w},{h}")); }
         c.push(p.clone()); c
-    } else if cfg!(target_os = "windows") {
-        return Err(unsup("screenshot", "Windows native capture lands with the windows-crate backend; use legacy build until parity."));
     } else {
         match have(&["gnome-screenshot","scrot","grim","import"]).as_deref() {
             Some("scrot") => { let mut c = vec!["scrot".into(),"-o".into()];
@@ -227,9 +232,11 @@ fn screenshot(region: Option<(i64,i64,i64,i64)>) -> Result<Vec<u8>, String> {
     let (rc, _, err) = run(&refs, None)?;
     let data = fs::read(&path).unwrap_or_default(); let _ = fs::remove_file(&path);
     if rc != 0 || data.is_empty() { return Err(unsup("screenshot", &format!("capture failed (no display/permission?): {}", err.trim()))); }
-    Ok(data)
+    Ok((data, "image/jpeg"))
 }
 fn screen_size() -> Result<(i64,i64), String> {
+    #[cfg(target_os = "windows")]
+    { let (_, _, w, h, _) = win::screen(); return Ok((w, h)); }
     if !is_mac() { if let Ok(out) = xdotool(&["getdisplaygeometry"]) {
         let v: Vec<i64> = out.split_whitespace().filter_map(|x| x.parse().ok()).collect();
         if v.len() == 2 { return Ok((v[0], v[1])); } } }
@@ -239,6 +246,8 @@ fn screen_size() -> Result<(i64,i64), String> {
     Err(unsup("screen_info", "install xdotool (Linux) or allow Finder automation (macOS)."))
 }
 fn window_list() -> Result<Value, String> {
+    #[cfg(target_os = "windows")]
+    { return Ok(win::windows()); }
     if is_mac() { let out = osa("tell application \"System Events\" to get {name, unix id} of (every process whose background only is false)")?;
         return Ok(json!({"windows": [], "apps_raw": out, "note": "macOS lists apps, not window bounds."})); }
     if have(&["wmctrl"]).is_some() {
@@ -256,6 +265,8 @@ fn window_list() -> Result<Value, String> {
     Err(unsup("window_list", "install wmctrl (X11)."))
 }
 fn clipboard_get() -> Result<String, String> {
+    #[cfg(target_os = "windows")]
+    { return win::clipboard_get(); }
     if is_mac() { return Ok(run(&["pbpaste"], None)?.1); }
     match have(&["wl-paste","xclip","xsel"]).as_deref() {
         Some("wl-paste") => Ok(run(&["wl-paste","--no-newline"], None)?.1),
@@ -265,6 +276,8 @@ fn clipboard_get() -> Result<String, String> {
     }
 }
 fn clipboard_set(text: &str) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    { return win::clipboard_set(text); }
     if is_mac() { run(&["pbcopy"], Some(text))?; return Ok(()); }
     match have(&["wl-copy","xclip","xsel"]).as_deref() {
         Some("wl-copy") => { run(&["wl-copy"], Some(text))?; }
@@ -278,7 +291,14 @@ fn settings() -> Value {
         "dangerousNeedles":["rm -rf /","rm -rf ~","mkfs","of=/dev/","shutdown","reboot","poweroff","chmod -R 777 /","> /dev/sd","diskutil erase","csrutil"]});
     if let Value::Object(s) = read_json("settings.json", json!({})) {
         for (k, v) in s { if !v.is_null() { d[k] = v; } }
-    } d
+    }
+    if is_win() {
+        let extra = ["format ", "diskpart", "bcdedit", "reg delete", "Remove-Item -Recurse -Force C:", "del /s /q C:", "cipher /w", "vssadmin delete"];
+        if let Some(arr) = d["dangerousNeedles"].as_array_mut() {
+            for e in extra { if !arr.iter().any(|x| x == e) { arr.push(json!(e)); } }
+        }
+    }
+    d
 }
 fn approval_dialog(agent: &Value, purpose: &str) -> (Value, &'static str) {
     // GUI popup (egui build) writes approval-decision.json; native dialogs fallback.
@@ -319,7 +339,7 @@ fn approval_dialog(agent: &Value, purpose: &str) -> (Value, &'static str) {
         let d = read_json("approval-decision.json", json!({}));
         if d["agentId"] == agent["id"] {
             if d["choice"].is_null() { return (Value::Null, mode_of(agent)); }
-            return (json!("already"), d["mode"].as_str().unwrap_or("control").into());
+            return (json!("already"), if d["mode"] == "guide" { "guide" } else { "control" });
         }
         if let Some(fresh) = agents().into_iter().find(|a| a["id"] == agent["id"]) {
             if approved(&fresh) { return (json!("already"), mode_of(&fresh)); }
@@ -331,6 +351,9 @@ fn approval_dialog(agent: &Value, purpose: &str) -> (Value, &'static str) {
     (json!("pending"), mode_of(agent))
 }
 fn dangerous_dialog(agent: &Value, cmd: &str) -> bool {
+    #[cfg(target_os = "windows")]
+    { return win::confirm_dialog("standby-cua — dangerous command",
+        &format!("Agent '{}' wants to run a dangerous command:\n\n{cmd}\n\nAllow this once? (No is the default)", agent["name"].as_str().unwrap_or("?"))); }
     let text = format!("standby-cua: agent '{}' wants to run a dangerous command:\n\n{cmd}\n\nAllow this once?", agent["name"].as_str().unwrap_or("?"));
     if is_mac() { return osa(&format!("display dialog {} with title \"standby-cua\" buttons {{\"No\", \"Allow once\"}} default button \"No\" giving up after 90",
         serde_json::to_string(&text).unwrap())).map(|o| o.contains("Allow once")).unwrap_or(false); }
@@ -355,6 +378,9 @@ fn guide_show(a: &Value, agent: &Value) -> Result<Value, String> {
     else if cfg!(feature = "gui") {
         if let Ok(exe) = std::env::current_exe() { let _ = Command::new(exe).arg("--guide-overlay").spawn(); }
         write_json("guide-progress.json", &json!({"id": gid, "index": 0, "total": steps.len(), "status": "showing"}));
+    } else if is_win() {
+        write_json("guide-progress.json", &json!({"id": gid, "index": 0, "total": steps.len(), "status": "showing"}));
+        #[cfg(target_os = "windows")] win::ensure_overlay();
     } else { return Err(unsup("guide_show", "build with --features gui for the overlay, or CUA_GUIDE_HEADLESS=1 for protocol tests.")); }
     audit("guide_show", &format!("{} steps", steps.len()), Some(agent));
     Ok(json!({"ok": true, "guide_id": gid, "index": 0, "total": steps.len(),
@@ -376,15 +402,39 @@ fn guide_command(action: &str, agent: &Value) -> Result<Value, String> {
         write_json("guide-progress.json", &p);
         let mut r = json!({"ok": true}); r.as_object_mut().unwrap().extend(p.as_object().unwrap().clone()); return Ok(r);
     }
+    if is_win() {
+        let idx = prog["index"].as_u64().unwrap_or(0) as usize;
+        let p = if action == "close" { json!({"id": state["id"], "index": idx, "total": total, "status": "closed"}) }
+            else if idx + 1 >= total { json!({"id": state["id"], "index": total, "total": total, "status": "done"}) }
+            else { json!({"id": state["id"], "index": idx+1, "total": total, "status": "showing"}) };
+        write_json("guide-progress.json", &p);
+        audit(&format!("guide_{action}"), "", Some(agent));
+        let mut r = json!({"ok": true}); r.as_object_mut().unwrap().extend(p.as_object().unwrap().clone()); return Ok(r);
+    }
     let cmd = read_json("guide-command.json", json!({}));
     let seq = if cmd["id"] == state["id"] { cmd["seq"].as_i64().unwrap_or(0) + 1 } else { 1 };
     write_json("guide-command.json", &json!({"id": state["id"], "seq": seq, "action": action}));
     audit(&format!("guide_{action}"), "", Some(agent));
     Ok(json!({"ok": true, "sent": action, "note": "overlay applies it; poll guide_status"}))
 }
-fn expand(p: &str) -> PathBuf { PathBuf::from(p.replacen('~', &std::env::var("HOME").unwrap_or_default(), 1)) }
+fn expand(p: &str) -> PathBuf {
+    let home_dir = if is_win() { std::env::var("USERPROFILE").unwrap_or_default() } else { std::env::var("HOME").unwrap_or_default() };
+    PathBuf::from(p.replacen('~', &home_dir, 1))
+}
 fn assert_not_system(p: &str) -> Result<(), String> {
     let full = expand(p).to_string_lossy().to_string();
+    if is_win() {
+        let low = full.to_lowercase().replace('/', "\\");
+        for root in ["systemroot", "programfiles", "programfiles(x86)"] {
+            if let Ok(r) = std::env::var(root) {
+                let r = r.to_lowercase();
+                if low == r || low.starts_with(&format!("{r}\\")) {
+                    return Err("system path blocked in file tools; use admin_request + admin_run for that exact target".into());
+                }
+            }
+        }
+        return Ok(());
+    }
     for pre in ["/usr","/bin","/sbin","/etc","/System","/Library","/Applications"] {
         if full == pre || full.starts_with(&format!("{pre}/")) {
             return Err("system path blocked in file tools; owner must do this themselves".into()); } }
@@ -402,6 +452,7 @@ fn call_tool(name: &str, a: &Value, agent: &Value) -> Result<Value, String> {
     }
     if !FREE.contains(&name) { // orange frame/cursor overlay state
         write_json("control.json", &json!({"active": true, "agent": agent["name"], "mode": mode_of(agent), "since": iso(now_s())}));
+        #[cfg(target_os = "windows")] win::ensure_overlay();
     }
     if INPUT.contains(&name) {
         let id = agent["id"].as_str().unwrap_or("");
@@ -463,35 +514,51 @@ fn call_tool(name: &str, a: &Value, agent: &Value) -> Result<Value, String> {
                 "total": state["steps"].as_array().map(|s| s.len()).unwrap_or(0),
                 "status": prog["status"].as_str().unwrap_or("unknown")}))
         }
-        "screen_info" => { let (w, h) = screen_size()?;
-            Ok(json!({"x":0,"y":0,"width":w,"height":h,"monitors":[{"x":0,"y":0,"width":w,"height":h,"primary":true}]})) }
+        "screen_info" => {
+            #[cfg(target_os = "windows")]
+            { let (x, y, w, h, mons) = win::screen();
+              return Ok(json!({"x":x,"y":y,"width":w,"height":h,"monitors":mons})); }
+            #[allow(unreachable_code)]
+            { let (w, h) = screen_size()?;
+              Ok(json!({"x":0,"y":0,"width":w,"height":h,"monitors":[{"x":0,"y":0,"width":w,"height":h,"primary":true}]})) } }
         "screenshot" => {
             let region = if a["w"].is_number() && a["h"].is_number() { Some((gi(a,"x"), gi(a,"y"), gi(a,"w"), gi(a,"h"))) } else { None };
-            Ok(json!({"image": b64(&screenshot(region)?), "mime": "image/jpeg"}))
+            let (img, mime) = screenshot_opts(region, a["scale"].as_f64(),
+                a["quality"].as_i64().unwrap_or(70), a["max_width"].as_i64().unwrap_or(1280))?;
+            Ok(json!({"image": b64(&img), "mime": mime}))
         }
         "window_screenshot" => {
             if is_mac() { return Err(unsup(name, "use screenshot (full/region) on macOS.")); }
             for w in window_list()?["windows"].as_array().cloned().unwrap_or_default() {
                 if w["hwnd"].as_i64() == a["hwnd"].as_i64() {
-                    let img = screenshot(Some((gi(&w,"x"), gi(&w,"y"), gi(&w,"w"), gi(&w,"h"))))?;
-                    return Ok(json!({"image": b64(&img), "mime": "image/jpeg", "window": w}));
+                    let (img, mime) = screenshot_opts(Some((gi(&w,"x"), gi(&w,"y"), gi(&w,"w"), gi(&w,"h"))),
+                        a["scale"].as_f64(), a["quality"].as_i64().unwrap_or(70), a["max_width"].as_i64().unwrap_or(1280))?;
+                    return Ok(json!({"image": b64(&img), "mime": mime, "window": w}));
                 } }
             Err("window not found".into())
         }
         "cursor_pos" => {
+            #[cfg(target_os = "windows")]
+            { let (x, y) = win::cursor(); return Ok(json!({"x": x, "y": y})); }
             if is_mac() { return Err(unsup(name, "install cliclick and use screenshot coordinates.")); }
             let out = xdotool(&["getmouselocation","--shell"])?;
             let get = |k: &str| out.lines().find_map(|l| l.strip_prefix(&format!("{k}="))).and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
             Ok(json!({"x": get("X"), "y": get("Y")}))
         }
         "mouse_move" => { let (x, y) = (gi(a,"x"), gi(a,"y"));
-            if is_mac() { cliclick(&[&format!("m:{x},{y}")])?; } else { xdotool(&["mousemove",&x.to_string(),&y.to_string()])?; }
+            #[cfg(target_os = "windows")] win::move_to(x, y)?;
+            if is_mac() { cliclick(&[&format!("m:{x},{y}")])?; }
+            else if !is_win() { xdotool(&["mousemove",&x.to_string(),&y.to_string()])?; }
             Ok(json!({"ok": true})) }
         "click" => {
             let btn = a["button"].as_str().unwrap_or("left");
             if !["left","right","middle"].contains(&btn) { return Err("button left/right/middle".into()); }
             let double = a["double"] == true;
-            if is_mac() {
+            if is_win() {
+                #[cfg(target_os = "windows")]
+                { if a["x"].is_number() { win::move_to(gi(a,"x"), gi(a,"y"))?; std::thread::sleep(Duration::from_millis(60)); }
+                  win::click(btn, double)?; }
+            } else if is_mac() {
                 if btn == "middle" { return Err(unsup("middle click on macOS", "cliclick has no middle click.")); }
                 let pos = if a["x"].is_number() { format!(":{},{}", gi(a,"x"), gi(a,"y")) } else { String::new() };
                 let verb = match (btn, double) { ("left", true) => "dc", ("right", _) => "rc", _ => "c" };
@@ -503,20 +570,30 @@ fn call_tool(name: &str, a: &Value, agent: &Value) -> Result<Value, String> {
             Ok(json!({"ok": true, "button": btn, "double": double}))
         }
         "drag" => { let (x1,y1,x2,y2) = (gi(a,"x1"),gi(a,"y1"),gi(a,"x2"),gi(a,"y2"));
+            #[cfg(target_os = "windows")] win::drag(x1, y1, x2, y2)?;
             if is_mac() { cliclick(&[&format!("dd:{x1},{y1}"), &format!("du:{x2},{y2}")])?; }
-            else { xdotool(&["mousemove",&x1.to_string(),&y1.to_string(),"mousedown","1","mousemove",&x2.to_string(),&y2.to_string(),"mouseup","1"])?; }
+            else if !is_win() { xdotool(&["mousemove",&x1.to_string(),&y1.to_string(),"mousedown","1","mousemove",&x2.to_string(),&y2.to_string(),"mouseup","1"])?; }
             Ok(json!({"ok": true})) }
         "scroll" => { let amount = gi(a,"amount");
-            if is_mac() { return Err(unsup(name, "use key_press pageup/pagedown or drag the scrollbar.")); }
-            if a["x"].is_number() { xdotool(&["mousemove",&gi(a,"x").to_string(),&gi(a,"y").to_string()])?; }
-            xdotool(&["click","--repeat",&amount.abs().to_string(), if amount > 0 {"4"} else {"5"}])?;
+            if is_win() {
+                #[cfg(target_os = "windows")]
+                { if a["x"].is_number() { win::move_to(gi(a,"x"), gi(a,"y"))?; } win::scroll(amount)?; }
+            } else {
+                if is_mac() { return Err(unsup(name, "use key_press pageup/pagedown or drag the scrollbar.")); }
+                if a["x"].is_number() { xdotool(&["mousemove",&gi(a,"x").to_string(),&gi(a,"y").to_string()])?; }
+                xdotool(&["click","--repeat",&amount.abs().to_string(), if amount > 0 {"4"} else {"5"}])?;
+            }
             Ok(json!({"ok": true})) }
         "type_text" => { let text: String = gs(a,"text").chars().take(2000).collect();
+            #[cfg(target_os = "windows")] win::type_text(&text)?;
             if is_mac() { osa(&format!("tell application \"System Events\" to keystroke {}", serde_json::to_string(&text).unwrap()))?; }
-            else { xdotool(&["type","--delay","10","--",&text])?; }
+            else if !is_win() { xdotool(&["type","--delay","10","--",&text])?; }
             audit(name, &format!("len={}", text.len()), Some(agent)); Ok(json!({"ok": true})) }
         "key_press" => { let key = gs(a,"key").to_lowercase();
-            if is_mac() {
+            if is_win() {
+                #[cfg(target_os = "windows")]
+                { let vk = win::vk_for(&key)?; win::key(vk, false)?; std::thread::sleep(Duration::from_millis(40)); win::key(vk, true)?; }
+            } else if is_mac() {
                 let codes = [("enter",36),("return",36),("esc",53),("escape",53),("tab",48),("space",49),("backspace",51),("delete",117),("home",115),("end",119),("pageup",116),("pagedown",121),("up",126),("down",125),("left",123),("right",124)];
                 if let Some((_, c)) = codes.iter().find(|(k,_)| *k == key) {
                     osa(&format!("tell application \"System Events\" to key code {c}"))?;
@@ -528,7 +605,13 @@ fn call_tool(name: &str, a: &Value, agent: &Value) -> Result<Value, String> {
         "hotkey" => {
             let keys: Vec<String> = a["keys"].as_array().cloned().unwrap_or_default().iter()
                 .map(|k| k.as_str().unwrap_or("").to_lowercase()).collect();
-            if is_mac() {
+            if is_win() {
+                if keys.is_empty() || keys.len() > 5 { return Err("keys 1-5".into()); }
+                #[cfg(target_os = "windows")]
+                { let vks: Vec<u16> = keys.iter().map(|k| win::vk_for(k)).collect::<Result<_,_>>()?;
+                  for v in &vks { win::key(*v, false)?; std::thread::sleep(Duration::from_millis(30)); }
+                  for v in vks.iter().rev() { win::key(*v, true)?; } }
+            } else if is_mac() {
                 let mods = [("ctrl","control down"),("control","control down"),("alt","option down"),("option","option down"),("shift","shift down"),("cmd","command down"),("command","command down"),("win","command down")];
                 let main: Vec<&String> = keys.iter().filter(|k| !mods.iter().any(|(m,_)| m == k)).collect();
                 if main.len() != 1 { return Err("hotkey needs exactly one non-modifier key".into()); }
@@ -544,13 +627,37 @@ fn call_tool(name: &str, a: &Value, agent: &Value) -> Result<Value, String> {
         "wait" => { std::thread::sleep(Duration::from_millis(gi(a,"ms").clamp(0, 30000) as u64)); Ok(json!({"ok": true})) }
         "window_list" => window_list(),
         "window_focus" => {
+            #[cfg(target_os = "windows")] win::focus(gi(a,"hwnd"))?;
             if is_mac() { return Err(unsup(name, "use open_app with the app path/name on macOS.")); }
-            if have(&["wmctrl"]).is_some() { run(&["wmctrl","-i","-a",&format!("{:#x}", gi(a,"hwnd"))], None)?; }
+            else if is_win() {}
+            else if have(&["wmctrl"]).is_some() { run(&["wmctrl","-i","-a",&format!("{:#x}", gi(a,"hwnd"))], None)?; }
             else { xdotool(&["windowactivate", &gi(a,"hwnd").to_string()])?; }
             Ok(json!({"ok": true}))
         }
-        "uia_tree" | "uia_invoke" | "wait_for_text" =>
-            Err(unsup(name, "UI Automation is Windows-only; Rust windows backend pending, use screenshot + coordinates.")),
+        "uia_tree" => {
+            #[cfg(target_os = "windows")]
+            { return win::uia_tree(a["depth"].as_i64().unwrap_or(3)); }
+            #[allow(unreachable_code)]
+            Err(unsup(name, "UI Automation is Windows-only; use screenshot + coordinates."))
+        }
+        "uia_invoke" => {
+            #[cfg(target_os = "windows")]
+            { return win::uia_invoke(gs(a,"name")); }
+            #[allow(unreachable_code)]
+            Err(unsup(name, "UI Automation is Windows-only; use screenshot + coordinates."))
+        }
+        "wait_for_text" => {
+            #[cfg(target_os = "windows")]
+            { let timeout = a["timeout_ms"].as_i64().unwrap_or(10000).clamp(0, 60000) as u64;
+              let end = std::time::Instant::now() + Duration::from_millis(timeout);
+              while std::time::Instant::now() < end {
+                  if win::uia_has_text(gs(a,"text")) { return Ok(json!({"found": true})); }
+                  std::thread::sleep(Duration::from_millis(300));
+              }
+              return Ok(json!({"found": false})); }
+            #[allow(unreachable_code)]
+            Err(unsup(name, "UI Automation is Windows-only; use screenshot + coordinates."))
+        }
         "clipboard_get" => Ok(json!({"text": clipboard_get()?})),
         "clipboard_set" => { clipboard_set(&gs(a,"text").chars().take(10000).collect::<String>())?; Ok(json!({"ok": true})) }
         "batch_actions" => {
@@ -579,14 +686,19 @@ fn call_tool(name: &str, a: &Value, agent: &Value) -> Result<Value, String> {
             Ok(json!({"found": false}))
         }
         "open_app" => { let path = gs(a,"path");
-            let cmd = if is_mac() { "open" } else if cfg!(target_os="windows") { "explorer" } else { "xdg-open" };
-            Command::new(cmd).arg(path).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
+            if is_win() && !(path.len() > 2 && path.as_bytes()[1] == b':' ) { return Err("absolute exe/path only".into()); }
+            #[cfg(target_os = "windows")] win::open_path(path)?;
+            if !is_win() {
+                let cmd = if is_mac() { "open" } else { "xdg-open" };
+                Command::new(cmd).arg(path).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
+            }
             audit(name, path, Some(agent)); Ok(json!({"ok": true})) }
         "shell_run" => {
             let cmd = gs(a,"command");
             let first = cmd.split(|c| c == ';' || c == '&' || c == '|').any(|seg| {
                 let t = seg.trim_start(); t.starts_with("sudo ") || t == "sudo" || t.starts_with("doas ") });
-            if first { return Err("elevation blocked in shell_run; owner types sudo themselves (admin flow is Windows-only for now)".into()); }
+            let lower = cmd.to_lowercase();
+            if first || lower.contains("runas") { return Err("elevation blocked in shell_run; use admin_request + admin_run".into()); }
             let needles = settings()["dangerousNeedles"].as_array().cloned().unwrap_or_default();
             let dangerous = needles.iter().any(|n| n.as_str().map(|s| cmd.contains(s)).unwrap_or(false));
             if dangerous && agent["dangerousDontAsk"] != true {
@@ -595,7 +707,10 @@ fn call_tool(name: &str, a: &Value, agent: &Value) -> Result<Value, String> {
             }
             audit(name, cmd, Some(agent));
             let timeout = Duration::from_millis(a["timeout_ms"].as_i64().unwrap_or(60000).clamp(0, 120000) as u64);
-            let mut c = if cfg!(target_os="windows") { let mut c = Command::new("cmd"); c.args(["/C", cmd]); c }
+            let mut c = if cfg!(target_os="windows") { let mut c = Command::new("cmd"); c.args(["/C", cmd]);
+                            #[cfg(target_os = "windows")]
+                            { use std::os::windows::process::CommandExt; c.creation_flags(0x08000000); } // CREATE_NO_WINDOW
+                            c }
                         else { let mut c = Command::new("/bin/sh"); c.args(["-c", cmd]); c };
             if let Some(cwd) = a["cwd"].as_str() { c.current_dir(cwd); }
             let mut child = c.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
@@ -603,7 +718,7 @@ fn call_tool(name: &str, a: &Value, agent: &Value) -> Result<Value, String> {
             loop {
                 match child.try_wait().map_err(|e| e.to_string())? {
                     Some(_) => { let o = child.wait_with_output().map_err(|e| e.to_string())?;
-                        return Ok(json!({"exit": o.status.code(), "stdout": String::from_utf8_lossy(&o.stdout).chars().take(20000).collect::<String>(),
+                        return Ok(json!({"exit": o.status.code(), "exit_code": o.status.code(), "stdout": String::from_utf8_lossy(&o.stdout).chars().take(20000).collect::<String>(),
                             "stderr": String::from_utf8_lossy(&o.stderr).chars().take(20000).collect::<String>()})); }
                     None if start.elapsed() > timeout => { let _ = child.kill();
                         return Ok(json!({"exit": null, "timeout": true, "stdout": ""})); }
@@ -637,6 +752,8 @@ fn call_tool(name: &str, a: &Value, agent: &Value) -> Result<Value, String> {
         "file_delete" => { assert_not_system(gs(a,"path"))?; let p = expand(gs(a,"path"));
             if a["permanent"] == true {
                 if p.is_dir() { fs::remove_dir_all(&p) } else { fs::remove_file(&p) }.map_err(|e| e.to_string())?;
+            } else if is_win() {
+                #[cfg(target_os = "windows")] win::recycle(&p.to_string_lossy())?;
             } else {
                 let trash = expand(if is_mac() { "~/.Trash" } else { "~/.local/share/Trash/files" });
                 fs::create_dir_all(&trash).map_err(|e| e.to_string())?;
@@ -647,6 +764,9 @@ fn call_tool(name: &str, a: &Value, agent: &Value) -> Result<Value, String> {
             }
             audit(name, &p.to_string_lossy(), Some(agent)); Ok(json!({"ok": true})) }
         "process_list" => {
+            #[cfg(target_os = "windows")]
+            { return Ok(win::process_list()); }
+            #[allow(unreachable_code)]
             let (_, out, _) = run(&["ps","-axo","pid=,rss=,comm="], None)?;
             let mut procs: Vec<Value> = out.lines().filter_map(|l| {
                 let f: Vec<&str> = l.split_whitespace().collect();
@@ -658,10 +778,87 @@ fn call_tool(name: &str, a: &Value, agent: &Value) -> Result<Value, String> {
         }
         "process_kill" => { let pid = gi(a,"pid");
             if pid <= 1 || pid == std::process::id() as i64 { return Err("refusing to kill pid<=1 or the server itself".into()); }
-            run(&["kill", &pid.to_string()], None).map_err(|e| e)?;
-            audit(name, &pid.to_string(), Some(agent)); Ok(json!({"ok": true})) }
-        "admin_request" | "admin_approve_chat" | "admin_run" =>
-            Err(unsup(name, "per-target admin flow is Windows-only for now; owner runs sudo themselves in their terminal.")),
+            #[cfg(target_os = "windows")]
+            { let pname = win::process_kill(pid)?;
+              audit(name, &format!("pid={pid} name={pname}"), Some(agent));
+              return Ok(json!({"ok": true, "pid": pid, "name": pname})); }
+            #[allow(unreachable_code)]
+            { run(&["kill", &pid.to_string()], None)?;
+              audit(name, &pid.to_string(), Some(agent)); Ok(json!({"ok": true})) } }
+        "admin_request" | "admin_approve_chat" | "admin_run" => {
+            if !is_win() { return Err(unsup(name, "per-target admin flow is Windows-only; owner runs sudo themselves in their terminal.")); }
+            let kind = gs(a, "kind"); let target = gs(a, "target"); let reason = gs(a, "reason");
+            if !["app", "shell"].contains(&kind) { return Err("kind app|shell".into()); }
+            if target.is_empty() || target.len() > 2000 { return Err("target required, cap 2000".into()); }
+            if kind == "app" && !(target.len() > 2 && target.as_bytes()[1] == b':') { return Err("app target must be absolute path".into()); }
+            let hash = sha(&format!("{kind}\n{target}"));
+            let write_grant = |reason: &str| {
+                let expires = iso(now_s() + 600);
+                write_json("admin-grant.json", &json!({"hash": hash, "kind": kind, "target": target,
+                    "reason": reason, "expires": expires}));
+                expires
+            };
+            match name {
+                "admin_request" => {
+                    if reason.is_empty() || reason.len() > 500 { return Err("reason required, cap 500".into()); }
+                    if agent["adminAlways"] == true {
+                        let expires = write_grant(reason);
+                        audit(name, &format!("adminAlways granted {kind} {target}"), Some(agent));
+                        return Ok(json!({"pending": false, "granted": true, "hash": hash, "expires": expires,
+                            "note": "owner setting: this agent admin always allowed (revocable in settings); UAC still owner"}));
+                    }
+                    write_json("admin-pending.json", &json!({"hash": hash, "kind": kind, "target": target,
+                        "reason": reason, "agentId": agent["id"], "agentName": agent["name"], "requested": iso(now_s())}));
+                    audit(name, &format!("{kind} {target} reason={reason}"), Some(agent));
+                    // Native popup on the owner's PC, default No, exact target+reason.
+                    #[cfg(target_os = "windows")]
+                    {
+                        let granted = win::confirm_dialog("standby-cua — administrator request",
+                            &format!("Agent '{}' requests ADMINISTRATOR access.\n\nKind: {kind}\nTarget: {target}\nReason: {reason}\n\nYes = one-time grant (10 min, single use). UAC prompt is still yours. No is the default.",
+                                agent["name"].as_str().unwrap_or("?")));
+                        let _ = fs::remove_file(home().join("admin-pending.json"));
+                        if granted {
+                            let expires = write_grant(reason);
+                            audit(name, "owner popup Yes", Some(agent));
+                            return Ok(json!({"pending": false, "granted": true, "hash": hash, "expires": expires, "single_use": true}));
+                        }
+                        return Ok(json!({"pending": false, "granted": false, "hash": hash, "note": "owner said No (default)"}));
+                    }
+                    #[allow(unreachable_code)]
+                    Ok(json!({"pending": true, "hash": hash}))
+                }
+                "admin_approve_chat" => {
+                    if gs(a, "hash").to_lowercase() != hash { return Err("hash mismatch: chat approval must bind exact kind+target".into()); }
+                    let expires = write_grant(reason);
+                    audit(name, &format!("chat-approved {kind} {target}"), Some(agent));
+                    Ok(json!({"granted": true, "hash": hash, "expires": expires, "single_use": true}))
+                }
+                _ => { // admin_run
+                    let grant = read_json("admin-grant.json", json!({}));
+                    if grant["hash"] != hash || grant["kind"] != kind || grant["target"] != target {
+                        return Err("no admin grant for this exact target: admin_request popup Yes or chat approve first".into());
+                    }
+                    if grant["expires"].as_str().and_then(parse_iso).unwrap_or(0) <= now_s() {
+                        let _ = fs::remove_file(home().join("admin-grant.json"));
+                        return Err("admin grant expired (10min), request again".into());
+                    }
+                    let _ = fs::remove_file(home().join("admin-grant.json")); // single use
+                    audit(name, &format!("CONSUMED grant {kind} {target}"), Some(agent));
+                    #[cfg(target_os = "windows")]
+                    {
+                        if kind == "app" { win::run_elevated(target, "")?; }
+                        else {
+                            let script = std::env::temp_dir().join(format!("standby-cua-admin-{}.ps1", rand_hex(4)));
+                            fs::write(&script, target).map_err(|e| e.to_string())?;
+                            win::run_elevated("powershell.exe",
+                                &format!("-NoProfile -ExecutionPolicy RemoteSigned -File \"{}\"", script.to_string_lossy()))?;
+                        }
+                    }
+                    Ok(json!({"ok": true, "kind": kind, "target": target,
+                        "note": "UAC prompt still the owner; grant consumed (single use)"}))
+                }
+            }
+        }
         _ => Err(format!("unknown tool: {name}")),
     }
 }
@@ -678,7 +875,15 @@ fn mcp(req: &Value, agent: &Value) -> Value {
         "tools/call" => {
             let name = req["params"]["name"].as_str().unwrap_or("");
             match call_tool(name, &req["params"]["arguments"], agent) {
-                Ok(r) => ok(json!({"content":[{"type":"text","text": r.to_string()}], "structuredContent": r, "isError": false})),
+                Ok(r) => {
+                    let mut content = vec![json!({"type":"text","text": r.to_string()})];
+                    if req["params"]["arguments"]["return_screenshot"] == true && name != "screenshot" {
+                        if let Ok((img, mime)) = screenshot_opts(None, None, 70, 1280) {
+                            content.push(json!({"type":"image","data": b64(&img), "mimeType": mime}));
+                        }
+                    }
+                    ok(json!({"content": content, "structuredContent": r, "isError": false}))
+                }
                 Err(e) => ok(json!({"content":[{"type":"text","text": e}], "isError": true})),
             }
         }

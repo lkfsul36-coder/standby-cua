@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.11
+
+- Native Windows backend is now real: the Rust server implements screenshot/window_screenshot (GDI BitBlt + GDI+ JPEG, scale/quality/max_width), screen_info (virtual screen + monitors), cursor/mouse/click/drag/scroll, type_text (Unicode SendInput)/key_press/hotkey, window_list/window_focus, clipboard, process_list/process_kill, uia_tree/uia_invoke/wait_for_text (UI Automation COM), open_app, recycle-bin file_delete, dangerous-command and per-target admin popups (native, default No) with single-use grants + UAC via runas, and the orange Guide/control overlay. No more "UNSUPPORTED ... use legacy build" on Windows; all 40 tools work in the native app. return_screenshot=true now appends a JPEG after the action.
+- Copy prompt "How to control" rewritten browser-agent style: observe first (screenshot + uia_tree element tree), target elements by name/bounds instead of blind coordinates, act one step at a time and verify with a fresh screenshot after every action.
+
 ## 0.3.10
 
 - Approval popup must appear: pairing an agent now immediately pops the approval invite, and session_request waits for the owner's click in the GUI instead of returning "pending" unseen. A background watcher forces the window to the front (always-on-top while pending, centred modal) and plays a sound on every fresh approval request, even if the window was hidden in the tray. Closing the window now hides to tray (Quit in tray menu) so standby popups keep working.

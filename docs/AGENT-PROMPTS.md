@@ -198,3 +198,14 @@ UI-TARS Desktop and Microsoft UFO are standalone computer-use agents with
 their own model loop, not MCP clients for standby-cua. Pick one approach:
 your existing agent + standby-cua (approval-gated, tunnel-friendly), or a
 built-in agent running on the PC. Don't stack both controlling one desktop.
+
+## How to control
+
+- Observe first: call session_status, then session_request (owner approves Guide = you point, they click; Control = you operate). You start locked. Then screenshot BEFORE any action and screen_info/window_list to know the layout. Never click from memory of a previous screen.
+- Target elements, not pixels: prefer uia_tree to read the foreground window's element tree (name/type/bounds, like a DOM/accessibility tree) and uia_invoke by element name; use window_list/window_focus by title; wait_for_window/wait_for_text instead of fixed sleeps. Fall back to click coordinates only when no element matches, using the centre of the element bounds from uia_tree or the latest screenshot.
+- Act one step at a time: click/type_text/key_press/hotkey/scroll/drag, then VERIFY with a fresh screenshot (or return_screenshot=true) after every action before the next step. If the screen did not change as expected, re-observe (screenshot + uia_tree) and re-target; do not repeat the same blind click.
+- Typing: click/focus the field first, screenshot to confirm focus, type_text, then verify the text landed before pressing Enter.
+- Tools (40): session_status/session_request/session_revoke, screenshot/window_screenshot/screen_info/cursor_pos, mouse_move/click/drag/scroll/type_text/key_press/hotkey/wait, window_list/window_focus, uia_tree/uia_invoke, guide_show/guide_next/guide_close/guide_status, clipboard_get/clipboard_set, batch_actions, wait_for_text/wait_for_window, open_app, shell_run, file_list/file_read/file_write/file_delete, process_list/process_kill, admin_request/admin_approve_chat/admin_run. Call tools/list for exact schemas.
+- Guide vs Control: Guide = guide_show highlights the target with an orange box + step card, the owner clicks, you advance with guide_next and poll guide_status. Control = you operate directly. Ask for the mode you need; the owner can switch/lock any time.
+- Approval: nothing runs until the owner approves on the PC (your name + purpose shown, default No; default 2h). Admin actions need separate one-time approval per exact target; dangerous shell commands need extra approval. Orange frame/cursor shows where you act and disappears when locked.
+- Audit/revoke: every action is logged (text only, 30 days) under your agent name. Owner can lock/revoke instantly; call session_revoke when finished. If a call returns LOCKED, stop and ask the owner to approve again.

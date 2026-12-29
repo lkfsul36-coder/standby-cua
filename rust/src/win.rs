@@ -1,0 +1,669 @@
+//! Native Windows backend: real Win32 capture/input/windows/clipboard/UIA.
+//! Pure FFI, no extra crates, no PowerShell. All 40 tools work natively.
+#![allow(non_snake_case, dead_code)]
+use serde_json::{json, Value};
+use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+type H = *mut c_void;
+const NULL: H = std::ptr::null_mut();
+
+#[repr(C)] #[derive(Clone, Copy, Default)] struct Point { x: i32, y: i32 }
+#[repr(C)] #[derive(Clone, Copy, Default)] struct Rect { l: i32, t: i32, r: i32, b: i32 }
+#[repr(C)] struct Msg { hwnd: H, message: u32, w: usize, l: isize, time: u32, pt: Point, private: u32 }
+
+#[link(name = "user32")] extern "system" {
+    fn SetProcessDpiAwarenessContext(v: isize) -> i32;
+    fn GetSystemMetrics(i: i32) -> i32;
+    fn GetDC(h: H) -> H; fn ReleaseDC(h: H, dc: H) -> i32;
+    fn GetCursorPos(p: *mut Point) -> i32; fn SetCursorPos(x: i32, y: i32) -> i32;
+    fn SendInput(n: u32, inputs: *const Input, size: i32) -> u32;
+    fn EnumWindows(cb: extern "system" fn(H, isize) -> i32, l: isize) -> i32;
+    fn IsWindowVisible(h: H) -> i32; fn IsIconic(h: H) -> i32;
+    fn GetWindowTextW(h: H, buf: *mut u16, n: i32) -> i32;
+    fn GetWindowRect(h: H, r: *mut Rect) -> i32;
+    fn GetWindowThreadProcessId(h: H, pid: *mut u32) -> u32;
+    fn GetForegroundWindow() -> H; fn SetForegroundWindow(h: H) -> i32;
+    fn ShowWindow(h: H, cmd: i32) -> i32; fn BringWindowToTop(h: H) -> i32;
+    fn AttachThreadInput(a: u32, b: u32, attach: i32) -> i32;
+    fn EnumDisplayMonitors(dc: H, clip: *const Rect, cb: extern "system" fn(H, H, *mut Rect, isize) -> i32, l: isize) -> i32;
+    fn GetMonitorInfoW(mon: H, info: *mut MonitorInfo) -> i32;
+    fn OpenClipboard(h: H) -> i32; fn CloseClipboard() -> i32; fn EmptyClipboard() -> i32;
+    fn GetClipboardData(fmt: u32) -> H; fn SetClipboardData(fmt: u32, h: H) -> H;
+    fn MessageBoxW(h: H, text: *const u16, cap: *const u16, ty: u32) -> i32;
+    fn RegisterClassExW(c: *const WndClassEx) -> u16;
+    fn CreateWindowExW(ex: u32, cls: *const u16, name: *const u16, style: u32, x: i32, y: i32, w: i32, h: i32, parent: H, menu: H, inst: H, param: H) -> H;
+    fn DefWindowProcW(h: H, m: u32, w: usize, l: isize) -> isize;
+    fn GetMessageW(m: *mut Msg, h: H, min: u32, max: u32) -> i32;
+    fn TranslateMessage(m: *const Msg) -> i32; fn DispatchMessageW(m: *const Msg) -> isize;
+    fn PostQuitMessage(code: i32); fn DestroyWindow(h: H) -> i32;
+    fn SetTimer(h: H, id: usize, ms: u32, cb: H) -> usize;
+    fn InvalidateRect(h: H, r: *const Rect, erase: i32) -> i32;
+    fn BeginPaint(h: H, ps: *mut PaintStruct) -> H; fn EndPaint(h: H, ps: *const PaintStruct) -> i32;
+    fn SetLayeredWindowAttributes(h: H, key: u32, alpha: u8, flags: u32) -> i32;
+    fn SetWindowPos(h: H, after: H, x: i32, y: i32, w: i32, ht: i32, flags: u32) -> i32;
+    fn GetClientRect(h: H, r: *mut Rect) -> i32;
+    fn MessageBeep(ty: u32) -> i32;
+}
+#[link(name = "gdi32")] extern "system" {
+    fn CreateCompatibleDC(dc: H) -> H; fn CreateCompatibleBitmap(dc: H, w: i32, h: i32) -> H;
+    fn SelectObject(dc: H, o: H) -> H; fn DeleteObject(o: H) -> i32; fn DeleteDC(dc: H) -> i32;
+    fn BitBlt(dst: H, x: i32, y: i32, w: i32, h: i32, src: H, sx: i32, sy: i32, rop: u32) -> i32;
+    fn CreatePen(style: i32, width: i32, color: u32) -> H;
+    fn GetStockObject(i: i32) -> H;
+    fn Rectangle(dc: H, l: i32, t: i32, r: i32, b: i32) -> i32;
+    fn CreateSolidBrush(color: u32) -> H; fn FillRect(dc: H, r: *const Rect, brush: H) -> i32;
+    fn SetTextColor(dc: H, c: u32) -> u32; fn SetBkMode(dc: H, m: i32) -> i32;
+    fn DrawTextW(dc: H, text: *const u16, n: i32, r: *mut Rect, fmt: u32) -> i32;
+    fn CreateFontW(h: i32, w: i32, esc: i32, orient: i32, weight: i32, italic: u32, ul: u32, so: u32, cs: u32, op: u32, cp: u32, q: u32, pf: u32, face: *const u16) -> H;
+}
+#[link(name = "kernel32")] extern "system" {
+    fn GetModuleHandleW(name: *const u16) -> H;
+    fn GlobalAlloc(flags: u32, bytes: usize) -> H; fn GlobalLock(h: H) -> *mut c_void;
+    fn GlobalUnlock(h: H) -> i32; fn GlobalFree(h: H) -> H; fn GlobalSize(h: H) -> usize;
+    fn OpenProcess(access: u32, inherit: i32, pid: u32) -> H;
+    fn TerminateProcess(h: H, code: u32) -> i32; fn CloseHandle(h: H) -> i32;
+    fn QueryFullProcessImageNameW(h: H, flags: u32, buf: *mut u16, size: *mut u32) -> i32;
+    fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> H;
+    fn Process32FirstW(snap: H, e: *mut ProcessEntry) -> i32;
+    fn Process32NextW(snap: H, e: *mut ProcessEntry) -> i32;
+    fn GetCurrentThreadId() -> u32; fn Sleep(ms: u32);
+    fn GetLastError() -> u32;
+}
+#[link(name = "psapi")] extern "system" { fn GetProcessMemoryInfo(h: H, counters: *mut u8, cb: u32) -> i32; }
+#[link(name = "shell32")] extern "system" {
+    fn ShellExecuteW(h: H, op: *const u16, file: *const u16, params: *const u16, dir: *const u16, show: i32) -> H;
+    fn SHFileOperationW(op: *mut ShFileOp) -> i32;
+}
+#[link(name = "ole32")] extern "system" {
+    fn CoInitializeEx(reserved: H, coinit: u32) -> i32; fn CoUninitialize();
+    fn CoCreateInstance(clsid: *const Guid, outer: H, ctx: u32, iid: *const Guid, out: *mut H) -> i32;
+    fn CreateStreamOnHGlobal(h: H, delete_on_release: i32, stream: *mut H) -> i32;
+    fn GetHGlobalFromStream(stream: H, h: *mut H) -> i32;
+}
+#[link(name = "oleaut32")] extern "system" {
+    fn SysAllocString(s: *const u16) -> *mut u16; fn SysFreeString(s: *mut u16);
+    fn VariantClear(v: *mut Variant) -> i32;
+}
+#[link(name = "gdiplus")] extern "system" {
+    fn GdiplusStartup(token: *mut usize, input: *const GdiplusStartupInput, output: H) -> i32;
+    fn GdipCreateBitmapFromHBITMAP(hbmp: H, hpal: H, bitmap: *mut H) -> i32;
+    fn GdipCreateBitmapFromScan0(w: i32, h: i32, stride: i32, fmt: i32, scan0: *mut u8, bitmap: *mut H) -> i32;
+    fn GdipGetImageGraphicsContext(image: H, graphics: *mut H) -> i32;
+    fn GdipSetInterpolationMode(g: H, mode: i32) -> i32;
+    fn GdipDrawImageRectI(g: H, image: H, x: i32, y: i32, w: i32, h: i32) -> i32;
+    fn GdipDeleteGraphics(g: H) -> i32; fn GdipDisposeImage(image: H) -> i32;
+    fn GdipGetImageEncodersSize(num: *mut u32, size: *mut u32) -> i32;
+    fn GdipGetImageEncoders(num: u32, size: u32, encoders: *mut u8) -> i32;
+    fn GdipSaveImageToStream(image: H, stream: H, clsid: *const Guid, params: *const EncoderParams) -> i32;
+}
+
+#[repr(C)] #[derive(Clone, Copy)] struct Guid { d1: u32, d2: u16, d3: u16, d4: [u8; 8] }
+#[repr(C)] struct MonitorInfo { size: u32, monitor: Rect, work: Rect, flags: u32 }
+#[repr(C)] struct ProcessEntry { size: u32, usage: u32, pid: u32, heap: usize, module: u32, threads: u32, parent: u32, pri: i32, flags: u32, exe: [u16; 260] }
+#[repr(C)] struct ShFileOp { hwnd: H, func: u32, from: *const u16, to: *const u16, flags: u16, aborted: i32, mappings: H, progress: *const u16 }
+#[repr(C)] struct GdiplusStartupInput { version: u32, callback: H, suppress_bg: i32, suppress_ext: i32 }
+#[repr(C)] struct EncoderParam { guid: Guid, count: u32, ty: u32, value: H }
+#[repr(C)] struct EncoderParams { count: u32, param: [EncoderParam; 1] }
+#[repr(C)] struct Variant { vt: u16, r1: u16, r2: u16, r3: u16, val: usize, pad: usize }
+#[repr(C)] struct WndClassEx { size: u32, style: u32, proc_: H, cls_extra: i32, wnd_extra: i32, inst: H, icon: H, cursor: H, bg: H, menu: *const u16, class: *const u16, icon_sm: H }
+#[repr(C)] struct PaintStruct { dc: H, erase: i32, paint: Rect, restore: i32, inc_update: i32, reserved: [u8; 32] }
+
+#[repr(C)] #[derive(Clone, Copy, Default)]
+struct MouseInput { dx: i32, dy: i32, data: u32, flags: u32, time: u32, extra: usize }
+#[repr(C)] #[derive(Clone, Copy, Default)]
+struct KeyInput { vk: u16, scan: u16, flags: u32, time: u32, extra: usize }
+#[repr(C)] #[derive(Clone, Copy)]
+union InputUnion { mi: MouseInput, ki: KeyInput, pad: [u64; 4] }
+#[repr(C)] #[derive(Clone, Copy)]
+struct Input { ty: u32, u: InputUnion }
+
+fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain([0]).collect() }
+fn from_wide(buf: &[u16]) -> String { String::from_utf16_lossy(&buf[..buf.iter().position(|&c| c == 0).unwrap_or(buf.len())]) }
+static DPI: AtomicBool = AtomicBool::new(false);
+fn dpi() { if !DPI.swap(true, Ordering::SeqCst) { unsafe { SetProcessDpiAwarenessContext(-4); } } }
+fn err(what: &str) -> String { format!("{what} failed (Win32 error {})", unsafe { GetLastError() }) }
+
+// ---------- screen / screenshot ----------
+pub fn screen() -> (i64, i64, i64, i64, Value) {
+    dpi();
+    unsafe {
+        let (x, y) = (GetSystemMetrics(76), GetSystemMetrics(77));
+        let (w, h) = (GetSystemMetrics(78), GetSystemMetrics(79));
+        let mut mons: Vec<Value> = Vec::new();
+        extern "system" fn cb(mon: H, _dc: H, _r: *mut Rect, l: isize) -> i32 {
+            let mons = unsafe { &mut *(l as *mut Vec<Value>) };
+            let mut info = MonitorInfo { size: std::mem::size_of::<MonitorInfo>() as u32, monitor: Rect::default(), work: Rect::default(), flags: 0 };
+            if unsafe { GetMonitorInfoW(mon, &mut info) } != 0 {
+                mons.push(json!({"x": info.monitor.l, "y": info.monitor.t,
+                    "width": info.monitor.r - info.monitor.l, "height": info.monitor.b - info.monitor.t,
+                    "primary": info.flags & 1 != 0}));
+            }
+            1
+        }
+        EnumDisplayMonitors(NULL, std::ptr::null(), cb, &mut mons as *mut _ as isize);
+        if mons.is_empty() { mons.push(json!({"x": x, "y": y, "width": w, "height": h, "primary": true})); }
+        (x as i64, y as i64, w as i64, h as i64, json!(mons))
+    }
+}
+pub fn screenshot(region: Option<(i64, i64, i64, i64)>, scale: Option<f64>, quality: i64, max_width: i64) -> Result<(Vec<u8>, &'static str), String> {
+    dpi();
+    let (sx, sy, sw, sh, _) = screen();
+    let (x, y, w, h) = region.unwrap_or((sx, sy, sw, sh));
+    if w <= 0 || h <= 0 || w > 16384 || h > 16384 { return Err("bad region".into()); }
+    let mut sc = scale.unwrap_or(0.0);
+    if sc == 0.0 && max_width > 0 && w > max_width { sc = max_width as f64 / w as f64; }
+    if sc != 0.0 && !(0.1..=2.0).contains(&sc) { return Err("scale 0.1-2".into()); }
+    unsafe {
+        let screen_dc = GetDC(NULL); if screen_dc.is_null() { return Err(err("GetDC")); }
+        let mem_dc = CreateCompatibleDC(screen_dc);
+        let bmp = CreateCompatibleBitmap(screen_dc, w as i32, h as i32);
+        let old = SelectObject(mem_dc, bmp);
+        // CAPTUREBLT (0x40000000) so layered windows are included.
+        let ok = BitBlt(mem_dc, 0, 0, w as i32, h as i32, screen_dc, x as i32, y as i32, 0x00CC0020 | 0x40000000);
+        SelectObject(mem_dc, old); DeleteDC(mem_dc); ReleaseDC(NULL, screen_dc);
+        if ok == 0 { DeleteObject(bmp); return Err(err("BitBlt screenshot")); }
+        let result = encode_jpeg(bmp, w as i32, h as i32, sc, quality.clamp(10, 95) as u32);
+        DeleteObject(bmp);
+        result.map(|b| (b, "image/jpeg"))
+    }
+}
+unsafe fn encode_jpeg(hbmp: H, w: i32, h: i32, scale: f64, quality: u32) -> Result<Vec<u8>, String> {
+    let mut token: usize = 0;
+    let input = GdiplusStartupInput { version: 1, callback: NULL, suppress_bg: 0, suppress_ext: 0 };
+    if GdiplusStartup(&mut token, &input, NULL) != 0 { return Err("GdiplusStartup failed".into()); }
+    let mut image: H = NULL;
+    if GdipCreateBitmapFromHBITMAP(hbmp, NULL, &mut image) != 0 { return Err("GdipCreateBitmapFromHBITMAP failed".into()); }
+    let mut scaled: H = NULL;
+    if scale != 0.0 && (scale - 1.0).abs() > 0.001 {
+        let (nw, nh) = (((w as f64) * scale) as i32, ((h as f64) * scale) as i32);
+        // PixelFormat32bppARGB = 2498570
+        if GdipCreateBitmapFromScan0(nw.max(1), nh.max(1), 0, 2498570, std::ptr::null_mut(), &mut scaled) == 0 {
+            let mut g: H = NULL;
+            if GdipGetImageGraphicsContext(scaled, &mut g) == 0 {
+                GdipSetInterpolationMode(g, 7); // HighQualityBicubic
+                GdipDrawImageRectI(g, image, 0, 0, nw.max(1), nh.max(1));
+                GdipDeleteGraphics(g);
+            }
+        }
+    }
+    let use_image = if scaled.is_null() { image } else { scaled };
+    // Find JPEG encoder CLSID by mime type.
+    let (mut num, mut size) = (0u32, 0u32);
+    GdipGetImageEncodersSize(&mut num, &mut size);
+    let mut buf = vec![0u8; size as usize];
+    GdipGetImageEncoders(num, size, buf.as_mut_ptr());
+    let mut clsid = Guid { d1: 0xb96b3caf, d2: 0x0728, d3: 0x11d3, d4: [0x9d, 0x7b, 0x00, 0x00, 0xf8, 0x1e, 0xf3, 0x2e] };
+    // ImageCodecInfo layout (x64): Clsid(16) FormatID(16) CodecName* DllName* FormatDescription* FilenameExtension* MimeType* ...
+    for i in 0..num as usize {
+        let base = buf.as_ptr().add(i * 104); // sizeof(ImageCodecInfo) on x64 = 104
+        let mime_ptr = *(base.add(16 + 16 + 8 * 4) as *const *const u16);
+        if !mime_ptr.is_null() {
+            let mime: Vec<u16> = (0..32).map(|k| *mime_ptr.add(k)).take_while(|&c| c != 0).collect();
+            if String::from_utf16_lossy(&mime) == "image/jpeg" { clsid = *(base as *const Guid); break; }
+        }
+    }
+    let mut stream: H = NULL;
+    if CreateStreamOnHGlobal(NULL, 1, &mut stream) != 0 { return Err("CreateStreamOnHGlobal failed".into()); }
+    let q = quality;
+    let params = EncoderParams { count: 1, param: [EncoderParam {
+        guid: Guid { d1: 0x1d5be4b5, d2: 0xfa4a, d3: 0x452d, d4: [0x9c, 0xdd, 0x5d, 0xb3, 0x51, 0x05, 0xe7, 0xeb] },
+        count: 1, ty: 4, value: &q as *const u32 as H }] }; // EncoderParameterValueTypeLong=4
+    let st = GdipSaveImageToStream(use_image, stream, &clsid, &params);
+    let mut bytes = Vec::new();
+    if st == 0 {
+        let mut hg: H = NULL;
+        if GetHGlobalFromStream(stream, &mut hg) == 0 && !hg.is_null() {
+            let n = GlobalSize(hg);
+            let p = GlobalLock(hg) as *const u8;
+            if !p.is_null() { bytes = std::slice::from_raw_parts(p, n).to_vec(); GlobalUnlock(hg); }
+        }
+    }
+    // IStream::Release = vtable[2]
+    let vtbl = *(stream as *const *const usize);
+    let release: extern "system" fn(H) -> u32 = std::mem::transmute(*vtbl.add(2));
+    release(stream);
+    if !scaled.is_null() { GdipDisposeImage(scaled); }
+    GdipDisposeImage(image);
+    if bytes.is_empty() { Err(format!("JPEG encode failed (GDI+ status {st})")) } else { Ok(bytes) }
+}
+
+// ---------- input ----------
+fn send(inputs: &[Input]) -> Result<(), String> {
+    let n = unsafe { SendInput(inputs.len() as u32, inputs.as_ptr(), std::mem::size_of::<Input>() as i32) };
+    if n as usize == inputs.len() { Ok(()) } else { Err(err("SendInput (blocked by UIPI/elevated window?)")) }
+}
+fn mouse(flags: u32, data: u32) -> Input { Input { ty: 0, u: InputUnion { mi: MouseInput { dx: 0, dy: 0, data, flags, time: 0, extra: 0 } } } }
+fn key_in(vk: u16, scan: u16, flags: u32) -> Input { Input { ty: 1, u: InputUnion { ki: KeyInput { vk, scan, flags, time: 0, extra: 0 } } } }
+pub fn cursor() -> (i64, i64) { dpi(); let mut p = Point::default(); unsafe { GetCursorPos(&mut p); } (p.x as i64, p.y as i64) }
+pub fn move_to(x: i64, y: i64) -> Result<(), String> {
+    dpi();
+    let (sx, sy, sw, sh, _) = screen();
+    if x < sx || y < sy || x >= sx + sw || y >= sy + sh { return Err(format!("coordinates out of screen: {x},{y}")); }
+    if unsafe { SetCursorPos(x as i32, y as i32) } == 0 { Err(err("SetCursorPos")) } else { Ok(()) }
+}
+pub fn click(button: &str, double: bool) -> Result<(), String> {
+    let (down, up) = match button { "left" => (0x0002, 0x0004), "right" => (0x0008, 0x0010), "middle" => (0x0020, 0x0040), _ => return Err("button left/right/middle".into()) };
+    for _ in 0..if double { 2 } else { 1 } {
+        send(&[mouse(down, 0)])?; unsafe { Sleep(40); } send(&[mouse(up, 0)])?; unsafe { Sleep(80); }
+    } Ok(())
+}
+pub fn drag(x1: i64, y1: i64, x2: i64, y2: i64) -> Result<(), String> {
+    move_to(x1, y1)?; unsafe { Sleep(60); } send(&[mouse(0x0002, 0)])?;
+    for i in 1..=20 { move_to(x1 + (x2 - x1) * i / 20, y1 + (y2 - y1) * i / 20)?; unsafe { Sleep(15); } }
+    send(&[mouse(0x0004, 0)])
+}
+pub fn scroll(amount: i64) -> Result<(), String> {
+    if amount.abs() > 50 { return Err("amount -50..50".into()); }
+    send(&[mouse(0x0800, (amount * 120) as i32 as u32)])
+}
+pub fn type_text(text: &str) -> Result<(), String> {
+    for unit in text.encode_utf16() {
+        send(&[key_in(0, unit, 0x0004), key_in(0, unit, 0x0004 | 0x0002)])?; // KEYEVENTF_UNICODE
+    } Ok(())
+}
+pub fn vk_for(key: &str) -> Result<u16, String> {
+    let k = key.to_lowercase();
+    let vk = match k.as_str() {
+        "enter" | "return" => 0x0D, "esc" | "escape" => 0x1B, "tab" => 0x09, "space" => 0x20,
+        "backspace" => 0x08, "delete" | "del" => 0x2E, "home" => 0x24, "end" => 0x23,
+        "pageup" | "pgup" => 0x21, "pagedown" | "pgdn" => 0x22,
+        "up" => 0x26, "down" => 0x28, "left" => 0x25, "right" => 0x27,
+        "ctrl" | "control" => 0x11, "alt" => 0x12, "shift" => 0x10,
+        "win" | "cmd" | "command" | "super" | "meta" => 0x5B,
+        "capslock" => 0x14, "insert" => 0x2D, "printscreen" => 0x2C,
+        _ if k.len() == 2 && k.starts_with('f') && k[1..].parse::<u16>().map(|n| (1..=12).contains(&n)).unwrap_or(false) =>
+            0x70 + k[1..].parse::<u16>().unwrap() - 1,
+        _ if k.chars().count() == 1 => k.to_uppercase().chars().next().unwrap() as u16,
+        _ => return Err(format!("unknown key: {key}")),
+    };
+    Ok(vk)
+}
+pub fn key(vk: u16, up: bool) -> Result<(), String> { send(&[key_in(vk, 0, if up { 0x0002 } else { 0 })]) }
+
+// ---------- windows ----------
+fn process_name(pid: u32) -> String {
+    unsafe {
+        let h = OpenProcess(0x1000, 0, pid); // PROCESS_QUERY_LIMITED_INFORMATION
+        if h.is_null() { return String::new(); }
+        let mut buf = [0u16; 1024]; let mut n = 1024u32;
+        let ok = QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut n);
+        CloseHandle(h);
+        if ok == 0 { return String::new(); }
+        let path = from_wide(&buf[..n as usize]);
+        path.rsplit('\\').next().unwrap_or("").trim_end_matches(".exe").to_string()
+    }
+}
+pub fn windows() -> Value {
+    dpi();
+    let mut list: Vec<Value> = Vec::new();
+    extern "system" fn cb(h: H, l: isize) -> i32 {
+        let list = unsafe { &mut *(l as *mut Vec<Value>) };
+        unsafe {
+            if IsWindowVisible(h) != 0 {
+                let mut buf = [0u16; 512];
+                let n = GetWindowTextW(h, buf.as_mut_ptr(), 512);
+                if n > 0 {
+                    let title = from_wide(&buf[..n as usize]);
+                    let mut r = Rect::default(); GetWindowRect(h, &mut r);
+                    let mut pid = 0u32; GetWindowThreadProcessId(h, &mut pid);
+                    list.push(json!({"hwnd": h as i64, "title": title, "process": process_name(pid), "pid": pid,
+                        "x": r.l, "y": r.t, "w": r.r - r.l, "h": r.b - r.t}));
+                }
+            }
+        }
+        1
+    }
+    unsafe { EnumWindows(cb, &mut list as *mut _ as isize); }
+    json!({"windows": list})
+}
+pub fn focus(hwnd: i64) -> Result<(), String> {
+    unsafe {
+        let h = hwnd as H;
+        if IsIconic(h) != 0 { ShowWindow(h, 9); } // SW_RESTORE
+        let fg = GetForegroundWindow();
+        let mut pid = 0u32;
+        let fg_thread = GetWindowThreadProcessId(fg, &mut pid);
+        let my_thread = GetCurrentThreadId();
+        if fg_thread != my_thread { AttachThreadInput(my_thread, fg_thread, 1); }
+        BringWindowToTop(h);
+        let ok = SetForegroundWindow(h);
+        if fg_thread != my_thread { AttachThreadInput(my_thread, fg_thread, 0); }
+        if ok == 0 && GetForegroundWindow() != h { Err(err("SetForegroundWindow")) } else { Ok(()) }
+    }
+}
+
+// ---------- clipboard ----------
+pub fn clipboard_get() -> Result<String, String> {
+    unsafe {
+        if OpenClipboard(NULL) == 0 { return Err(err("OpenClipboard")); }
+        let h = GetClipboardData(13); // CF_UNICODETEXT
+        let text = if h.is_null() { String::new() } else {
+            let p = GlobalLock(h) as *const u16;
+            if p.is_null() { String::new() } else {
+                let n = GlobalSize(h) / 2;
+                let s = from_wide(std::slice::from_raw_parts(p, n.min(1_000_000)));
+                GlobalUnlock(h); s
+            }
+        };
+        CloseClipboard(); Ok(text)
+    }
+}
+pub fn clipboard_set(text: &str) -> Result<(), String> {
+    unsafe {
+        let units: Vec<u16> = text.encode_utf16().chain([0]).collect();
+        let h = GlobalAlloc(0x0002, units.len() * 2); // GMEM_MOVEABLE
+        if h.is_null() { return Err(err("GlobalAlloc")); }
+        let p = GlobalLock(h) as *mut u16;
+        std::ptr::copy_nonoverlapping(units.as_ptr(), p, units.len());
+        GlobalUnlock(h);
+        if OpenClipboard(NULL) == 0 { GlobalFree(h); return Err(err("OpenClipboard")); }
+        EmptyClipboard();
+        let ok = SetClipboardData(13, h);
+        CloseClipboard();
+        if ok.is_null() { GlobalFree(h); Err(err("SetClipboardData")) } else { Ok(()) }
+    }
+}
+
+// ---------- processes ----------
+pub fn process_list() -> Value {
+    let mut procs: Vec<Value> = Vec::new();
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(0x00000002, 0); // TH32CS_SNAPPROCESS
+        if snap as isize == -1 { return json!({"processes": procs, "count": 0}); }
+        let mut e: ProcessEntry = std::mem::zeroed();
+        e.size = std::mem::size_of::<ProcessEntry>() as u32;
+        let mut more = Process32FirstW(snap, &mut e);
+        while more != 0 {
+            let mut mem_mb = 0.0f64;
+            let h = OpenProcess(0x1000, 0, e.pid);
+            if !h.is_null() {
+                let mut counters = [0u8; 80];
+                // PROCESS_MEMORY_COUNTERS: cb, PageFaultCount, PeakWorkingSetSize, WorkingSetSize...
+                if GetProcessMemoryInfo(h, counters.as_mut_ptr(), 72) != 0 {
+                    let ws = *(counters.as_ptr().add(24) as *const usize);
+                    mem_mb = (ws as f64 / 1048576.0 * 10.0).round() / 10.0;
+                }
+                CloseHandle(h);
+            }
+            procs.push(json!({"name": from_wide(&e.exe).trim_end_matches(".exe"), "pid": e.pid, "memory_mb": mem_mb}));
+            more = Process32NextW(snap, &mut e);
+        }
+        CloseHandle(snap);
+    }
+    procs.sort_by(|a, b| b["memory_mb"].as_f64().partial_cmp(&a["memory_mb"].as_f64()).unwrap_or(std::cmp::Ordering::Equal));
+    procs.truncate(500);
+    let count = procs.len();
+    json!({"processes": procs, "count": count})
+}
+pub fn process_kill(pid: i64) -> Result<String, String> {
+    if pid <= 4 || pid == std::process::id() as i64 { return Err("cannot kill system/server itself".into()); }
+    let name = process_name(pid as u32);
+    if ["System", "Registry", "smss", "csrss", "wininit", "winlogon", "services", "lsass", "svchost", "dwm", "explorer"]
+        .iter().any(|c| c.eq_ignore_ascii_case(&name)) { return Err("critical system process refused".into()); }
+    unsafe {
+        let h = OpenProcess(0x0001, 0, pid as u32); // PROCESS_TERMINATE
+        if h.is_null() { return Err(err("OpenProcess")); }
+        let ok = TerminateProcess(h, 1); CloseHandle(h);
+        if ok == 0 { Err(err("TerminateProcess")) } else { Ok(name) }
+    }
+}
+
+// ---------- dialogs / shell / admin ----------
+pub fn confirm_dialog(title: &str, text: &str) -> bool {
+    // MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 (default No) | MB_TOPMOST | MB_SETFOREGROUND
+    unsafe { MessageBeep(0x30); MessageBoxW(NULL, wide(text).as_ptr(), wide(title).as_ptr(), 0x04 | 0x30 | 0x100 | 0x40000 | 0x10000) == 6 }
+}
+pub fn open_path(path: &str) -> Result<(), String> {
+    let r = unsafe { ShellExecuteW(NULL, wide("open").as_ptr(), wide(path).as_ptr(), std::ptr::null(), std::ptr::null(), 1) };
+    if r as isize > 32 { Ok(()) } else { Err(format!("ShellExecute failed ({})", r as isize)) }
+}
+pub fn run_elevated(file: &str, params: &str) -> Result<(), String> {
+    let r = unsafe { ShellExecuteW(NULL, wide("runas").as_ptr(), wide(file).as_ptr(), wide(params).as_ptr(), std::ptr::null(), 1) };
+    if r as isize > 32 { Ok(()) } else { Err("UAC declined or launch failed".into()) }
+}
+pub fn recycle(path: &str) -> Result<(), String> {
+    let mut from = wide(path); from.push(0);
+    let mut op = ShFileOp { hwnd: NULL, func: 0x0003, from: from.as_ptr(), to: std::ptr::null(),
+        flags: 0x0040 | 0x0010 | 0x0004, aborted: 0, mappings: NULL, progress: std::ptr::null() }; // ALLOWUNDO|NOCONFIRMATION|SILENT
+    let rc = unsafe { SHFileOperationW(&mut op) };
+    if rc == 0 && op.aborted == 0 { Ok(()) } else { Err(format!("recycle failed ({rc})")) }
+}
+
+// ---------- UIA (COM vtable FFI) ----------
+struct Com(H);
+impl Drop for Com { fn drop(&mut self) { if !self.0.is_null() { unsafe { call::<extern "system" fn(H) -> u32>(self.0, 2)(self.0); } } } }
+unsafe fn call<F>(obj: H, idx: usize) -> F { let vtbl = *(obj as *const *const usize); std::mem::transmute_copy(&*vtbl.add(idx)) }
+struct Uia { automation: Com }
+impl Uia {
+    fn new() -> Result<Uia, String> {
+        unsafe {
+            CoInitializeEx(NULL, 2); // COINIT_APARTMENTTHREADED (may already be init)
+            let clsid = Guid { d1: 0xff48dba4, d2: 0x60ef, d3: 0x4201, d4: [0xaa, 0x87, 0x54, 0x10, 0x3e, 0xef, 0x59, 0x4e] };
+            let iid = Guid { d1: 0x30cbe57d, d2: 0xd9d0, d3: 0x452a, d4: [0xab, 0x13, 0x7a, 0xc5, 0xac, 0x48, 0x25, 0xee] };
+            let mut obj: H = NULL;
+            let hr = CoCreateInstance(&clsid, NULL, 1, &iid, &mut obj); // CLSCTX_INPROC_SERVER
+            if hr < 0 || obj.is_null() { return Err(format!("UIAutomation unavailable (HRESULT {hr:#x})")); }
+            Ok(Uia { automation: Com(obj) })
+        }
+    }
+    fn foreground(&self) -> Result<Com, String> {
+        unsafe {
+            let mut el: H = NULL;
+            // IUIAutomation::ElementFromHandle = vtable 6
+            let hr = call::<extern "system" fn(H, H, *mut H) -> i32>(self.automation.0, 6)(self.automation.0, GetForegroundWindow(), &mut el);
+            if hr < 0 || el.is_null() { Err("no foreground window element".into()) } else { Ok(Com(el)) }
+        }
+    }
+    fn true_condition(&self) -> Result<Com, String> {
+        unsafe {
+            let mut c: H = NULL;
+            let hr = call::<extern "system" fn(H, *mut H) -> i32>(self.automation.0, 27)(self.automation.0, &mut c);
+            if hr < 0 || c.is_null() { Err("CreateTrueCondition failed".into()) } else { Ok(Com(c)) }
+        }
+    }
+}
+unsafe fn el_bstr(el: H, idx: usize) -> String {
+    let mut s: *mut u16 = std::ptr::null_mut();
+    let hr = call::<extern "system" fn(H, *mut *mut u16) -> i32>(el, idx)(el, &mut s);
+    if hr < 0 || s.is_null() { return String::new(); }
+    let mut n = 0; while *s.add(n) != 0 && n < 4096 { n += 1; }
+    let out = from_wide(std::slice::from_raw_parts(s, n));
+    SysFreeString(s); out
+}
+unsafe fn el_rect(el: H) -> (i64, i64, i64, i64) {
+    #[repr(C)] struct DRect { l: f64, t: f64, r: f64, b: f64 }
+    let mut r = DRect { l: 0.0, t: 0.0, r: 0.0, b: 0.0 };
+    // get_CurrentBoundingRectangle = vtable 42 (tagRECT of doubles)
+    let hr = call::<extern "system" fn(H, *mut DRect) -> i32>(el, 42)(el, &mut r);
+    if hr < 0 { (0, 0, 0, 0) } else { (r.l as i64, r.t as i64, (r.r - r.l) as i64, (r.b - r.t) as i64) }
+}
+const CONTROL_TYPES: &[(i32, &str)] = &[(50000,"Button"),(50001,"Calendar"),(50002,"CheckBox"),(50003,"ComboBox"),(50004,"Edit"),(50005,"Hyperlink"),(50006,"Image"),(50007,"ListItem"),(50008,"List"),(50009,"Menu"),(50010,"MenuBar"),(50011,"MenuItem"),(50012,"ProgressBar"),(50013,"RadioButton"),(50014,"ScrollBar"),(50015,"Slider"),(50016,"Spinner"),(50017,"StatusBar"),(50018,"Tab"),(50019,"TabItem"),(50020,"Text"),(50021,"ToolBar"),(50022,"ToolTip"),(50023,"Tree"),(50024,"TreeItem"),(50025,"Custom"),(50026,"Group"),(50027,"Thumb"),(50028,"DataGrid"),(50029,"DataItem"),(50030,"Document"),(50031,"SplitButton"),(50032,"Window"),(50033,"Pane"),(50034,"Header"),(50035,"HeaderItem"),(50036,"Table"),(50037,"TitleBar"),(50038,"Separator")];
+unsafe fn el_info(el: H, depth: i64) -> Value {
+    let mut ct = 0i32;
+    call::<extern "system" fn(H, *mut i32) -> i32>(el, 20)(el, &mut ct); // CurrentControlType
+    let (x, y, w, h) = el_rect(el);
+    json!({"depth": depth, "name": el_bstr(el, 22), // CurrentName
+        "type": CONTROL_TYPES.iter().find(|(id, _)| *id == ct).map(|(_, n)| *n).unwrap_or("Custom"),
+        "x": x, "y": y, "w": w, "h": h})
+}
+pub fn uia_tree(depth: i64) -> Result<Value, String> {
+    if !(1..=6).contains(&depth) { return Err("depth 1-6".into()); }
+    let uia = Uia::new()?;
+    let root = uia.foreground()?;
+    unsafe {
+        let mut walker: H = NULL;
+        // get_ControlViewWalker = vtable 14
+        let hr = call::<extern "system" fn(H, *mut H) -> i32>(uia.automation.0, 14)(uia.automation.0, &mut walker);
+        if hr < 0 || walker.is_null() { return Err("ControlViewWalker unavailable".into()); }
+        let walker = Com(walker);
+        let mut out: Vec<Value> = Vec::new();
+        fn walk(walker: H, el: H, d: i64, max: i64, out: &mut Vec<Value>) {
+            if d > max || out.len() >= 300 { return; }
+            out.push(unsafe { el_info(el, d) });
+            if d == max { return; }
+            unsafe {
+                let mut child: H = NULL;
+                // IUIAutomationTreeWalker::GetFirstChildElement = 4, GetNextSiblingElement = 6
+                if call::<extern "system" fn(H, H, *mut H) -> i32>(walker, 4)(walker, el, &mut child) < 0 { return; }
+                while !child.is_null() && out.len() < 300 {
+                    walk(walker, child, d + 1, max, out);
+                    let mut next: H = NULL;
+                    let hr = call::<extern "system" fn(H, H, *mut H) -> i32>(walker, 6)(walker, child, &mut next);
+                    Com(child);
+                    if hr < 0 { break; }
+                    child = next;
+                }
+                if !child.is_null() { Com(child); }
+            }
+        }
+        walk(walker.0, root.0, 0, depth, &mut out);
+        Ok(json!({"elements": out}))
+    }
+}
+fn uia_find(name: &str, substring: bool) -> Result<Option<Com>, String> {
+    let uia = Uia::new()?;
+    let root = uia.foreground()?;
+    unsafe {
+        if !substring {
+            // CreatePropertyCondition(UIA_NamePropertyId=30005, VARIANT BSTR) = vtable 29
+            let bstr = SysAllocString(wide(name).as_ptr());
+            let mut var = Variant { vt: 8, r1: 0, r2: 0, r3: 0, val: bstr as usize, pad: 0 };
+            let mut cond: H = NULL;
+            let hr = call::<extern "system" fn(H, i32, *const Variant, *mut H) -> i32>(uia.automation.0, 29)
+                (uia.automation.0, 30005, &var, &mut cond);
+            VariantClear(&mut var);
+            if hr >= 0 && !cond.is_null() {
+                let cond = Com(cond);
+                let mut el: H = NULL;
+                // IUIAutomationElement::FindFirst(TreeScope_Descendants=4, cond) = vtable 5
+                let hr = call::<extern "system" fn(H, i32, H, *mut H) -> i32>(root.0, 5)(root.0, 4, cond.0, &mut el);
+                if hr >= 0 && !el.is_null() { return Ok(Some(Com(el))); }
+            }
+        }
+        // Substring fallback: FindAll descendants, match CurrentName contains.
+        let cond = uia.true_condition()?;
+        let mut arr: H = NULL;
+        let hr = call::<extern "system" fn(H, i32, H, *mut H) -> i32>(root.0, 6)(root.0, 4, cond.0, &mut arr);
+        if hr < 0 || arr.is_null() { return Ok(None); }
+        let arr = Com(arr);
+        let mut len = 0i32;
+        call::<extern "system" fn(H, *mut i32) -> i32>(arr.0, 3)(arr.0, &mut len);
+        let needle = name.to_lowercase();
+        for i in 0..len.min(2000) {
+            let mut el: H = NULL;
+            if call::<extern "system" fn(H, i32, *mut H) -> i32>(arr.0, 4)(arr.0, i, &mut el) < 0 || el.is_null() { continue; }
+            let el = Com(el);
+            if el_bstr(el.0, 22).to_lowercase().contains(&needle) { return Ok(Some(el)); }
+        }
+        Ok(None)
+    }
+}
+pub fn uia_invoke(name: &str) -> Result<Value, String> {
+    let el = uia_find(name, true)?.ok_or("element not found by name")?;
+    unsafe {
+        let mut pat: H = NULL;
+        // GetCurrentPattern(UIA_InvokePatternId=10000) = vtable 16
+        let hr = call::<extern "system" fn(H, i32, *mut H) -> i32>(el.0, 16)(el.0, 10000, &mut pat);
+        if hr >= 0 && !pat.is_null() {
+            let pat = Com(pat);
+            let hr = call::<extern "system" fn(H) -> i32>(pat.0, 3)(pat.0); // Invoke
+            if hr >= 0 { return Ok(json!({"ok": true, "via": "invoke"})); }
+        }
+        let (x, y, w, h) = el_rect(el.0);
+        let (cx, cy) = (x + w / 2, y + h / 2);
+        move_to(cx, cy)?; click("left", false)?;
+        Ok(json!({"ok": true, "via": "click", "x": cx, "y": cy}))
+    }
+}
+pub fn uia_has_text(text: &str) -> bool { uia_find(text, true).map(|o| o.is_some()).unwrap_or(false) }
+
+// ---------- Guide / control overlay (orange frame + step card) ----------
+static OVERLAY_RUNNING: AtomicBool = AtomicBool::new(false);
+pub fn ensure_overlay() {
+    if OVERLAY_RUNNING.swap(true, Ordering::SeqCst) { return; }
+    std::thread::spawn(|| { overlay_loop(); OVERLAY_RUNNING.store(false, Ordering::SeqCst); });
+}
+fn read_home_json(name: &str) -> Value {
+    std::fs::read_to_string(crate::home().join(name)).ok()
+        .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(json!({}))
+}
+fn overlay_loop() {
+    dpi();
+    unsafe {
+        let class = wide("standby-cua-overlay");
+        let wc = WndClassEx { size: std::mem::size_of::<WndClassEx>() as u32, style: 0,
+            proc_: overlay_proc as H, cls_extra: 0, wnd_extra: 0, inst: GetModuleHandleW(std::ptr::null()),
+            icon: NULL, cursor: NULL, bg: NULL, menu: std::ptr::null(), class: class.as_ptr(), icon_sm: NULL };
+        RegisterClassExW(&wc);
+        let (sx, sy, sw, sh, _) = screen();
+        // WS_POPUP | WS_VISIBLE; layered + topmost + toolwindow + transparent (click-through)
+        let hwnd = CreateWindowExW(0x00080000 | 0x00000008 | 0x00000080 | 0x00000020,
+            class.as_ptr(), wide("standby-cua").as_ptr(), 0x80000000 | 0x10000000,
+            sx as i32, sy as i32, sw as i32, sh as i32, NULL, NULL, GetModuleHandleW(std::ptr::null()), NULL);
+        if hwnd.is_null() { return; }
+        SetLayeredWindowAttributes(hwnd, 0x000000, 255, 0x00000001); // color key black = transparent
+        SetTimer(hwnd, 1, 200, NULL);
+        let mut msg: Msg = std::mem::zeroed();
+        while GetMessageW(&mut msg, NULL, 0, 0) > 0 { TranslateMessage(&msg); DispatchMessageW(&msg); }
+    }
+}
+extern "system" fn overlay_proc(hwnd: H, message: u32, w: usize, l: isize) -> isize {
+    unsafe {
+        match message {
+            0x0113 => { // WM_TIMER: quit when nothing active; repaint otherwise
+                let guide = read_home_json("guide.json");
+                let prog = read_home_json("guide-progress.json");
+                let control = read_home_json("control.json");
+                let guide_active = guide["id"].is_string() && prog["status"] == "showing";
+                let control_active = control["active"] == true;
+                if !guide_active && !control_active { DestroyWindow(hwnd); }
+                else { InvalidateRect(hwnd, std::ptr::null(), 1); }
+                0
+            }
+            0x000F => { // WM_PAINT
+                let mut ps: PaintStruct = std::mem::zeroed();
+                let dc = BeginPaint(hwnd, &mut ps);
+                let (sx, sy, sw, sh, _) = screen();
+                let mut client = Rect::default(); GetClientRect(hwnd, &mut client);
+                let black = CreateSolidBrush(0x000000);
+                FillRect(dc, &client, black); DeleteObject(black);
+                // Orange frame (COLORREF BGR: orange = 0x00007FFF approx FF7F00 -> 0x00007FFF)
+                let pen = CreatePen(0, 4, 0x00007FFF);
+                let old_pen = SelectObject(dc, pen);
+                let old_brush = SelectObject(dc, GetStockObject(5)); // NULL_BRUSH
+                Rectangle(dc, 2, 2, client.r - 2, client.b - 2);
+                let guide = read_home_json("guide.json");
+                let prog = read_home_json("guide-progress.json");
+                if guide["id"].is_string() && prog["status"] == "showing" {
+                    let idx = prog["index"].as_u64().unwrap_or(0) as usize;
+                    if let Some(step) = guide["steps"].as_array().and_then(|s| s.get(idx)) {
+                        let (x, y) = (step["x"].as_i64().unwrap_or(0) - sx, step["y"].as_i64().unwrap_or(0) - sy);
+                        let (w2, h2) = (step["w"].as_i64().unwrap_or(0), step["h"].as_i64().unwrap_or(0));
+                        Rectangle(dc, x as i32, y as i32, (x + w2) as i32, (y + h2) as i32);
+                        // Step card
+                        let label = step["label"].as_str().or(step["title"].as_str()).unwrap_or("Step");
+                        let total = guide["steps"].as_array().map(|s| s.len()).unwrap_or(0);
+                        let text = format!("standby-cua Guide {}/{total}: {label}\nYou click the orange box. Agent advances with guide_next.", idx + 1);
+                        let card_w = 520.min(sw as i32 - 40);
+                        let mut card = Rect { l: 24, t: (sh as i32 - 130).max(24), r: 24 + card_w, b: sh as i32 - 24 };
+                        let brush = CreateSolidBrush(0x00202020);
+                        FillRect(dc, &card, brush); DeleteObject(brush);
+                        let font = CreateFontW(-20, 0, 0, 0, 600, 0, 0, 0, 0, 0, 0, 0, 0, wide("Segoe UI").as_ptr());
+                        let old_font = SelectObject(dc, font);
+                        SetTextColor(dc, 0x00FFFFFF); SetBkMode(dc, 1);
+                        card.l += 16; card.t += 12; card.r -= 16; card.b -= 8;
+                        let t = wide(&text);
+                        DrawTextW(dc, t.as_ptr(), -1, &mut card, 0x0010 | 0x0000); // DT_WORDBREAK
+                        SelectObject(dc, old_font); DeleteObject(font);
+                    }
+                }
+                SelectObject(dc, old_pen); SelectObject(dc, old_brush); DeleteObject(pen);
+                EndPaint(hwnd, &ps);
+                0
+            }
+            0x0002 => { PostQuitMessage(0); 0 } // WM_DESTROY
+            _ => DefWindowProcW(hwnd, message, w, l),
+        }
+    }
+}
