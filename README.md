@@ -360,3 +360,5 @@ Privacy: standby-cua collects no telemetry by default; see FAQ above.
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+- 📱 **Telegram phone approval** (your own bot): [docs/TELEGRAM.md](docs/TELEGRAM.md)

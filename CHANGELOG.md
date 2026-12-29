@@ -1,3 +1,8 @@
+## 0.3.13
+- Telegram own-bot phone approval (Guide/Control/Deny, only owner chat ID), in first-start guide + Settings + docs/TELEGRAM.md tutorial.
+- Auto-update: stable channel prompt, one-click download, never silent (already in GUI, verified).
+- Demo prep shot list docs/DEMO.md (Notepad, GIF+MP4, real footage only).
+
 # Changelog
 
 ## 0.3.12

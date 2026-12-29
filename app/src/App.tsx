@@ -7,8 +7,8 @@ import { Switch } from '@/components/ui/switch'
 import { ShieldCheck, Lock, Download, RefreshCw, Unlock, Eye, MousePointer2, Plus, Trash2, Pencil, Copy, Check, Globe, Zap, Link2, Settings2, Users, Sparkles, X, Timer, ChevronRight } from 'lucide-react'
 
 type Agent={id:string;name:string;mode:string;approved:boolean;approvalMode:string;approvedUntil:string|null}
-type State={version:string;agents:Agent[];controller:string|null;tunnel:{mode:string;url:string|null;stable:boolean;status:string;message:string|null;progress:number|null};tunnelChoice:string|null;firstRunDone:boolean;reduceAnimations:boolean;pending:{agentId:string;agentName:string;purpose:string;requested:string}|null;queue:string[];autoCheckUpdates:boolean;soundNotifications:boolean}
-const demo:State={version:'0.3.12',agents:[{id:'1',name:'Muse',mode:'guide',approved:false,approvalMode:'none',approvedUntil:null}],controller:null,tunnel:{mode:'none',url:null,stable:false,status:'idle',message:null,progress:null},tunnelChoice:null,firstRunDone:false,reduceAnimations:false,pending:null,queue:[],autoCheckUpdates:true,soundNotifications:true}
+type State={version:string;agents:Agent[];controller:string|null;tunnel:{mode:string;url:string|null;stable:boolean;status:string;message:string|null;progress:number|null};tunnelChoice:string|null;firstRunDone:boolean;reduceAnimations:boolean;pending:{agentId:string;agentName:string;purpose:string;requested:string}|null;queue:string[];autoCheckUpdates:boolean;soundNotifications:boolean;telegramConfigured:boolean}
+const demo:State={version:'0.3.13',agents:[{id:'1',name:'Muse',mode:'guide',approved:false,approvalMode:'none',approvedUntil:null}],controller:null,tunnel:{mode:'none',url:null,stable:false,status:'idle',message:null,progress:null},tunnelChoice:null,firstRunDone:false,reduceAnimations:false,pending:null,queue:[],autoCheckUpdates:true,soundNotifications:true,telegramConfigured:false}
 // Tauri v2 injects __TAURI_INTERNALS__ into the desktop webview; a plain
 // browser preview has neither that nor isTauri(). Only the preview is
 // read-only — inside the desktop app, surface the real backend error
@@ -25,7 +25,7 @@ export default function App(){
   const [tab,setTab]=useState<'home'|'guide'|'agents'|'tunnel'|'settings'>('home')
   const [code,setCode]=useState(''); const [copied,setCopied]=useState('')
   const [update,setUpdate]=useState<{version:string;url:string;page:string}|null>(null); const [updMsg,setUpdMsg]=useState(''); const updChecked=useRef(false)
-  const [token,setToken]=useState(''); const [hostname,setHostname]=useState(''); const guided=useRef(false); const [msg,setMsg]=useState(''); const [toast,setToast]=useState(''); const [gen,setGen]=useState(false)
+  const [token,setToken]=useState(''); const [tgToken,setTgToken]=useState(''); const [tgChat,setTgChat]=useState(''); const [hostname,setHostname]=useState(''); const guided=useRef(false); const [msg,setMsg]=useState(''); const [toast,setToast]=useState(''); const [gen,setGen]=useState(false)
   const refresh=useCallback(async()=>{ try{ const st=await cmd<State>('get_state'); setS(st); setLive(true); return st }catch{ setLive(false); return null } },[])
   useEffect(()=>{ refresh(); const t=setInterval(refresh,1000); return ()=>clearInterval(t) },[refresh])
   // First start: guide page to choose Try (Quick) vs Long-term (Named).
@@ -171,6 +171,7 @@ export default function App(){
             <Button variant="secondary" className="mt-4 w-full" onClick={()=>chooseTunnel('named')}>Set up long-term</Button>
           </CardContent></Card>
         </div>
+        <Card><CardContent><h3 className="font-bold">📱 Phone approval (optional): Telegram</h3><p className="mt-1 text-xs leading-5 text-zinc-500">Use your own Telegram bot: create one with @BotFather, message it once, then paste bot token + your chat ID in Settings → Telegram approval. New agents then send Approve Guide / Control / Deny buttons to your phone. Only your chat ID can approve. Full tutorial: docs/TELEGRAM.md on GitHub.</p><Button variant="secondary" size="sm" className="mt-3" onClick={()=>setTab('settings')}>Set up Telegram</Button></CardContent></Card>
         <p className="text-center"><button className="text-xs text-zinc-500 underline" onClick={()=>chooseTunnel('skip')}>Skip for now (agent on this PC only)</button></p>
       </>}
 
@@ -244,6 +245,10 @@ export default function App(){
             <Switch checked={s.soundNotifications} onCheckedChange={v=>{setS({...s,soundNotifications:v});act(()=>cmd('set_sound_notifications',{on:v}))}}/></div>
           <div className="flex items-center justify-between gap-4"><div><div className="font-semibold">Updates</div><p className="text-xs text-zinc-500 mt-1">{updMsg||('Current version v'+s.version)}</p></div>
             {update?<Button size="sm" onClick={openUpdate}><Download size={14}/> v{update.version}</Button>:<Button size="sm" variant="secondary" onClick={()=>checkUpdate(true)}><RefreshCw size={14}/> Check now</Button>}</div>
+          <div><div className="font-semibold">Telegram phone approval {s.telegramConfigured?'✓ configured':''}</div><p className="text-xs text-zinc-500 mt-1">Your own bot (@BotFather). Token stays on this PC only, never shown again. Only your chat ID can approve Guide/Control/Deny.</p>
+            <div className="mt-2 flex flex-wrap gap-2"><input type="password" value={tgToken} onChange={e=>setTgToken(e.target.value)} placeholder="Bot token" className="rounded-xl bg-zinc-950 border border-zinc-800 px-3 py-2 text-sm"/><input value={tgChat} onChange={e=>setTgChat(e.target.value)} placeholder="Chat ID" className="rounded-xl bg-zinc-950 border border-zinc-800 px-3 py-2 text-sm"/>
+            <Button size="sm" onClick={()=>act(()=>cmd('set_telegram',{botToken:tgToken,chatId:tgChat}),'Telegram saved — restart app to start polling')}>Save</Button>
+            {s.telegramConfigured&&<Button size="sm" variant="ghost" onClick={()=>act(()=>cmd('set_telegram',{botToken:'',chatId:''}),'Telegram removed')}>Remove</Button>}</div></div>
           <div className="flex items-center justify-between gap-4"><div><div className="font-semibold">Audit log</div><p className="text-xs text-zinc-500 mt-1">Text actions only, kept 30 days.</p></div>
             <Button size="sm" variant="secondary" onClick={()=>act(()=>cmd('open_audit_log'))}>Open</Button></div>
           <div className="flex items-center justify-between gap-4"><div><div className="font-semibold">Lock everything</div><p className="text-xs text-zinc-500 mt-1">Revoke all approvals immediately.</p></div>

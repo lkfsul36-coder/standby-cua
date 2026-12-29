@@ -300,11 +300,36 @@ fn settings() -> Value {
     }
     d
 }
+
+// ---- Telegram own-bot phone approval ----
+// Config telegram.json {botToken, chatId} local only, never returned.
+// Only configured chatId may approve; buttons Guide/Control/Deny (2h).
+fn telegram_cfg()->Option<(String,String)>{let c=read_json("telegram.json",json!({}));let tok=c["botToken"].as_str().unwrap_or("");let chat=c["chatId"].as_str().unwrap_or("");if tok.is_empty()||chat.is_empty(){None}else{Some((tok.into(),chat.into()))}}
+fn tg_call(method:&str,body:Value)->Option<Value>{let (tok,_)=telegram_cfg()?;let url=format!("https://api.telegram.org/bot{tok}/{method}");
+ let curl=if is_win(){"curl.exe"}else{"curl"};let mut c=Command::new(curl);c.args(["-s","-m","35","-X","POST",&url,"-H","Content-Type: application/json","-d",&body.to_string()]).stdout(Stdio::piped()).stderr(Stdio::null());
+ #[cfg(target_os="windows")] {use std::os::windows::process::CommandExt;c.creation_flags(0x08000000);}
+ let out=c.output().ok()?;serde_json::from_slice(&out.stdout).ok()}
+fn telegram_notify(agent:&Value,purpose:&str){let Some((_,chat))=telegram_cfg() else{return};let id=agent["id"].as_str().unwrap_or("");
+ let text=format!("standby-cua approval request\nAgent: {}\nPurpose: {purpose}\nApprove for 2 hours? Default is No.",agent["name"].as_str().unwrap_or("?"));
+ std::thread::spawn(move||{tg_call("sendMessage",json!({"chat_id":chat,"text":text,"reply_markup":{"inline_keyboard":[[{"text":"Guide (AI points)","callback_data":format!("{id}:guide")},{"text":"Control","callback_data":format!("{id}:control")}],[{"text":"Deny","callback_data":format!("{id}:deny")}]]}}));});}
+fn telegram_poller(){if telegram_cfg().is_none(){return}std::thread::spawn(||{let mut offset=read_json("telegram-offset.json",json!({}))["offset"].as_i64().unwrap_or(0);
+ loop{let Some((_,chat))=telegram_cfg() else{std::thread::sleep(Duration::from_secs(10));continue};
+  let Some(r)=tg_call("getUpdates",json!({"offset":offset,"timeout":25,"allowed_updates":["callback_query"]})) else{std::thread::sleep(Duration::from_secs(5));continue};
+  for u in r["result"].as_array().cloned().unwrap_or_default(){offset=u["update_id"].as_i64().unwrap_or(offset)+1;write_json("telegram-offset.json",&json!({"offset":offset}));
+   let cq=&u["callback_query"];if cq["message"]["chat"]["id"].to_string()!=chat{continue}
+   let data=cq["data"].as_str().unwrap_or("");let mut it=data.rsplitn(2,':');let action=it.next().unwrap_or("");let id=it.next().unwrap_or("");
+   if let Some(a)=agents().into_iter().find(|a|a["id"]==id){let req=read_json("approval-request.json",json!({}));
+    if req["agentId"]==id{ if action=="deny"{write_json("approval-decision.json",&json!({"agentId":id,"choice":null,"mode":"control"}));}
+     else if action=="guide"||action=="control"{set_approval(id,Some(120),false,Some(action));if action=="control"{join_queue(id);}
+      write_json("approval-decision.json",&json!({"agentId":id,"choice":"already","mode":action}));}
+     write_json("approval-request.json",&json!({}));audit("telegram",&format!("{} {action}",a["name"]));}}
+   tg_call("answerCallbackQuery",json!({"callback_query_id":cq["id"],"text":"Done"}));}}});}
+
 fn approval_dialog(agent: &Value, purpose: &str) -> (Value, &'static str) {
     // GUI popup (egui build) writes approval-decision.json; native dialogs fallback.
     write_json("approval-request.json", &json!({"agentId": agent["id"], "agentName": agent["name"],
         "purpose": purpose, "requested": iso(now_s())}));
-    let _ = fs::remove_file(home().join("approval-decision.json"));
+    let _ = fs::remove_file(home().join("approval-decision.json")); telegram_notify(agent,purpose);
     if cfg!(feature = "gui") {
         if let Ok(exe) = std::env::current_exe() {
             let _ = Command::new(exe).arg("--approve-popup").spawn();
@@ -921,7 +946,7 @@ fn handle(mut stream: TcpStream) {
     let payload = resp.to_string();
     let _ = write!(stream, "HTTP/1.1 {code} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}", payload.len());
 }
-fn serve() {
+fn serve() { telegram_poller();
     let port: u16 = std::env::var("CUA_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(18766);
     let bind = std::env::var("CUA_BIND").unwrap_or_else(|_| "127.0.0.1".into());
     let listener = TcpListener::bind((bind.as_str(), port)).expect("bind failed");
@@ -1011,6 +1036,7 @@ fn main() {
             let mut cfg = read_json("config.json", json!({})); cfg["reduceAnimations"] = json!(on);
             write_json("config.json", &cfg); println!("reduceAnimations={on}");
         }
+        Some("telegram") => { match (args.get(1),args.get(2)) { (Some(tok),Some(chat))=>{write_json("telegram.json",&json!({"botToken":tok,"chatId":chat}));println!("telegram approval configured for chat {chat} (token stored locally only)");} _=>{println!("telegram configured: {}",telegram_cfg().is_some());eprintln!("usage: telegram <bot-token> <chat-id>");} } }
         Some("tunnel") => println!("{}", tunnel_info()),
         Some("--gui") | Some("gui") => {
             #[cfg(feature = "gui")] gui::run_gui();

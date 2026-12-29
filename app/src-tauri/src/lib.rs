@@ -117,6 +117,7 @@ fn get_state() -> Value {
         "firstRunDone": read_json("config.json", json!({}))["firstRunDone"] == true,
         "autoCheckUpdates": read_json("config.json", json!({}))["autoCheckUpdates"] != false,
         "soundNotifications": read_json("config.json", json!({}))["soundNotifications"] != false,
+        "telegramConfigured": { let c=read_json("telegram.json",json!({})); !c["botToken"].as_str().unwrap_or("").is_empty() && !c["chatId"].as_str().unwrap_or("").is_empty() },
         "pending": if pending.is_null() || pending["agentId"].is_null() { Value::Null } else { pending },
     })
 }
@@ -421,6 +422,13 @@ fn set_auto_check_updates(on: bool) {
     write_json("config.json", &cfg);
 }
 #[tauri::command]
+fn set_telegram(bot_token: String, chat_id: String) -> Result<(), String> {
+    if bot_token.trim().is_empty() && chat_id.trim().is_empty() { write_json("telegram.json",&json!({})); return Ok(()); }
+    if bot_token.trim().is_empty() || chat_id.trim().is_empty() { return Err("Enter both bot token and chat ID".into()); }
+    write_json("telegram.json",&json!({"botToken":bot_token.trim(),"chatId":chat_id.trim()}));
+    audit("telegram","configured in GUI"); Ok(())
+}
+#[tauri::command]
 fn open_update(url: String) -> Result<(), String> {
     // Only ever open our own GitHub release pages/assets (Q20: prompt in
     // GUI, user clicks to download/install; never silent install).
@@ -662,7 +670,7 @@ pub fn run() {
             get_state, pair_code, decide_approval, lock_all, revoke_agent,
             remove_agent, rename_agent, set_mode, set_reduce_animations,
             set_tunnel_choice, start_quick_tunnel, save_named_tunnel, open_audit_log,
-            set_auto_check_updates, open_update, set_sound_notifications
+            set_auto_check_updates, open_update, set_sound_notifications, set_telegram
         ])
         .run(tauri::generate_context!())
         .expect("error while running standby-cua GUI");

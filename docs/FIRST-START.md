@@ -44,3 +44,7 @@ Connecting an agent: [CONNECT-MUSE.md](CONNECT-MUSE.md).
 按下時會先自動啟動你記錄的選擇，等真實 URL 就緒才複製
 「配對碼 + 真實 URL + 連接／控制說明」；否則警告並不複製任何東西。
 Copy MCP config／Copy MCP URL 同樣受此保護。
+
+## Phone approval: Telegram (optional)
+
+First guide also offers Telegram approval with your own bot (@BotFather): Settings → Telegram phone approval. See [TELEGRAM.md](TELEGRAM.md).
