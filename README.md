@@ -6,7 +6,7 @@
 
 **Standby computer-use MCP for Windows, Linux and macOS** — an AI agent can connect any time, but sees and controls nothing until you approve on your screen (Windows notification + tray icon with sound; click to review, default **No**) or in chat. The approval popup shows the agent name and purpose, and you choose the duration: 30 minutes, 2 hours, 8 hours, or forever. Full non-admin access after approval; administrator rights are per-target, one-time, and still go through UAC.
 
-Current version: **v0.3.1** (beta). This is an AI-assisted project; Windows and macOS on-device testing is still pending (Linux protocol-tested in CI), so treat the first approved session as a test. **No admin needed to install on any platform** (see Install). The Windows GUI follows your display language (English / Chinese) and uses a black-and-white theme.
+Current version: **v0.3.8** (beta). This is an AI-assisted project; Windows and macOS on-device testing is still pending (Linux protocol-tested in CI), so treat the first approved session as a test. **No admin needed to install on any platform** (see Install). The Windows GUI follows your display language (English / Chinese) and uses a black-and-white theme.
 
 On Windows, standby-cua runs with **no console/cmd windows**: the server, GUI, tray and tunnel start hidden (`launch-hidden.vbs`), write logs (`server.log`, `gui-error.log`, `tunnel.log`) in the install folder, and only show a message box if something fails to start.
 [![CI](https://github.com/lkfsul36-coder/standby-cua/actions/workflows/ci.yml/badge.svg)](https://github.com/lkfsul36-coder/standby-cua/actions/workflows/ci.yml)
@@ -56,13 +56,13 @@ runs until you approve. Highlights:
 
 - **Standby / autostart:** logon standby on Windows, Linux and macOS, locked by default
 - **Owner approval per session:** popup/dialog (default No) or chat, 30m/2h/8h/forever
-- **Install:** no admin needed on any platform; PowerShell 5.1 native on Windows, Python 3 stdlib on Linux/macOS
+- **Install:** no admin needed on any platform; native Tauri/Rust app on Windows (no PowerShell), Python 3 stdlib on Linux/macOS
 - **Protocol:** MCP over HTTP, any MCP agent, outbound tunnel friendly (no public IP)
 - **Guide mode:** AI points, you click — orange frame + orange AI cursor, step card with why/Help/Do-this-step, same session as full control
 
 ## Quickstart
 
-1. Download `standby-cua-setup.exe` (or the MSI) from Releases and install
+1. Download `standby-cua_<version>_x64-setup.exe` (or the `_x64_en-US.msi`) from Releases and install
    it. The installer has no token fields; installation succeeds with
    nothing to fill in.
 2. Open the standby-cua GUI. The first-run wizard walks you through
@@ -213,22 +213,20 @@ git clone https://github.com/lkfsul36-coder/standby-cua && cd standby-cua && ./i
 git clone https://github.com/lkfsul36-coder/standby-cua && cd standby-cua && ./install-macos.sh
 ```
 
-Windows: EXE/MSI from Releases below. winget/Homebrew manifests are
+Windows: native Tauri EXE/MSI from Releases below (the old PowerShell installer is removed). winget/Homebrew manifests are
 drafts in [`packaging/`](packaging/README.md) — not submitted/published
 yet, so `winget install` / `brew install` do not work yet.
 
-Current version: **v0.3.1** (beta; AI-assisted; Windows/macOS on-device
+Current version: **v0.3.8** (beta; AI-assisted; Windows/macOS on-device
 test pending, Linux protocol-tested). **No admin needed to install on
 any platform** — every installer is per-user.
 
-**EXE (recommended):** download `standby-cua-setup.exe` from Releases and
-double-click. Per-user install (`%LOCALAPPDATA%\standby-cua`), no admin.
-The installer has **no token fields** — installation succeeds with nothing
-to fill in. Silent: `standby-cua-setup.exe /S`
+**EXE (recommended):** download `standby-cua_<version>_x64-setup.exe` from
+Releases and double-click. Native Tauri/Rust app, per-user install, no
+admin, no PowerShell. The installer has **no token fields**.
 
-**MSI:** `msiexec /i standby-cua.msi /qn` — per-user package
-(`Scope="perUser"`, installs to `%LOCALAPPDATA%\standby-cua`), no admin,
-no token fields.
+**MSI:** `standby-cua_<version>_x64_en-US.msi` — native per-user package,
+no admin, no token fields.
 
 **Linux (no sudo):** `./install-linux.sh` — installs to
 `~/.local/share/standby-cua`, wrapper in `~/.local/bin`, autostart via a
@@ -240,9 +238,6 @@ LaunchAgent. Then `standby-cua pair-code`. Grant Screen Recording +
 Accessibility to python3 for screenshot/input.
 
 **Portable (no install):** download from Releases —
-`standby-cua-portable-windows.zip` (unzip anywhere, run
-`start-portable.bat`; GUI + server run from the folder, all config/state
-stays in the folder, no autostart), or
 `standby-cua-portable-linux.tar.gz` / `standby-cua-portable-macos.tar.gz`
 (extract, `./run-portable.sh`; state in `./data`, needs Python 3).
 Delete the folder to remove everything. Build them yourself with
@@ -259,8 +254,8 @@ Per-release VirusTotal report links will be listed here once the scan of
 each release installer completes — no clean verdict is claimed until a
 real report is linked:
 
-- `standby-cua-setup.exe`: report pending
-- `standby-cua.msi`: report pending
+- `standby-cua_<version>_x64-setup.exe`: report pending
+- `standby-cua_<version>_x64_en-US.msi`: report pending
 
 **After installing**, open the standby-cua GUI. The first-run wizard sets
 up autostart (standby, locked until you approve), the tunnel (Quick
@@ -342,11 +337,11 @@ port directly and never publish your personal tunnel URL.
 **Quick Tunnel URL changed?** Yes — ephemeral by design, new URL each run. Use a named tunnel + Access for a stable hostname.
 **Agent connects but everything is refused?** It's locked: approve the popup (or in chat). Check `GET /health` → `approved`, or the tray icon colour.
 **Popup never appears?** Server must run in your interactive desktop session (the logon task does; a Windows Service would not). Check the audit log.
-**SmartScreen warns on the EXE?** The installer is unsigned: first compare its SHA256 with the hash published on the release page, then More info → Run anyway. Or use the manual PowerShell install — same code, fully readable.
+**SmartScreen warns on the EXE?** The installer is unsigned: first compare its SHA256 with the hash published on the release page, then More info → Run anyway.
 **Clicks don't work in an admin app?** UIPI: a non-admin server can't drive elevated windows. Use the per-target admin flow, or run that app non-elevated.
 **Pairing code rejected?** It expires after 10 minutes, works once, and becomes invalid after 5 wrong attempts. Generate a new code with **Add agent** in the GUI.
 **Agent token leaked?** Revoke that agent in GUI settings and pair it again; other agents keep their own tokens. If a tunnel token or Access service-token secret leaked, rotate it in the Cloudflare dashboard (see the [tunnel tutorial](docs/TUNNEL-TUTORIAL.md)).
-**Why PowerShell, not a binary?** Zero install on every Windows 10/11, and you can read every line that can control your PC before trusting it.
+**Why a native binary?** No PowerShell scripts for antivirus/AMSI to block; the Rust/Tauri app is a normal signed-pending exe with its own icon and tray.
 
 If standby-cua saves you from port-forwarding or always-on remote access, a ⭐ helps other CGNAT/dorm-network users find it.
 
@@ -354,7 +349,7 @@ If standby-cua saves you from port-forwarding or always-on remote access, a ⭐ 
 
 Free code signing provided by SignPath.io, certificate by SignPath Foundation.
 
-Windows installers (`standby-cua-setup.exe`, `standby-cua.msi`) are built
+Windows installers (`standby-cua_<version>_x64-setup.exe`, `standby-cua_<version>_x64_en-US.msi`) are built
 from this repository by GitHub Actions. Signing is applied for via the
 SignPath Foundation free open-source program; until approval, releases are
 unsigned — verify the SHA256 on the release page before running.

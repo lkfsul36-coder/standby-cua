@@ -35,13 +35,13 @@ flowchart LR
 
 其他项目显示 agent computer-use 的需求；standby-cua 的角度不同：你现有的
 agent、远程、待命、未批准什么都不跑。亮点：登录自动待命且默认锁定；
-逐次批准；免管理员安装（Windows 原生 PowerShell 5.1，Linux/macOS Python 3
+逐次批准；免管理员安装（Windows 原生 Tauri/Rust 应用（无 PowerShell），Linux/macOS Python 3
 标准库）；MCP over HTTP，出站隧道友好（无公网 IP）；Guide 模式与完整控制
 同一会话切换。40 个工具。
 
 ## 快速开始
 
-1. 从 Releases 下载 `standby-cua-setup.exe`（或 MSI）安装。安装程序没有
+1. 从 Releases 下载 `standby-cua_<version>_x64-setup.exe`（或 `_x64_en-US.msi`）安装。安装程序没有
    token 栏位，不填也能装。
 2. 打开 GUI，首次向导设置自动启动、隧道、新增第一个 agent。
 3. 向导选**新增 agent**，得到 6 位一次性配对码（10 分钟过期，错 5 次失效）。

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.8
+
+- Removed the legacy PowerShell installer from releases: Windows downloads are now only the native Tauri `standby-cua_<version>_x64-setup.exe` / `_x64_en-US.msi`. Release workflow no longer builds/uploads `standby-cua-setup.exe`, `standby-cua.msi` or the Windows portable zip; README updated.
+
 ## 0.3.7
 
 - Fix "cloudflared not found" on clean Windows PCs: the native app no longer assumes cloudflared is installed. On Quick/Named tunnel start it looks beside the exe, in the app data dir and on PATH, otherwise downloads the official Cloudflare cloudflared release automatically (hidden, no console window) into the app data dir and verifies it runs. Errors now show the real download/start failure instead of telling users to install cloudflared themselves.
