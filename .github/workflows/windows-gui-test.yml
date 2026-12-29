@@ -12,7 +12,7 @@ on:
 jobs:
   gui-screenshot:
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -35,6 +35,64 @@ jobs:
             throw "gui-cua.ps1 exited early with code $($gui.ExitCode)"
           }
           Write-Host "GUI running as PID $($gui.Id)"
+
+      - name: Cloudflared Quick Tunnel test (test only, no token/secrets)
+        shell: powershell
+        timeout-minutes: 5
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          # Test only: ephemeral trycloudflare.com Quick Tunnel.
+          # No named tunnel, no custom domain, no tunnel token, no secrets,
+          # and the real standby-cua MCP server (18766) is NOT exposed.
+          # A throwaway loopback origin on 18767 serves only /health.
+          @'
+          $listener = New-Object System.Net.HttpListener
+          $listener.Prefixes.Add('http://127.0.0.1:18767/')
+          $listener.Start()
+          while ($listener.IsListening) {
+            $ctx = $listener.GetContext()
+            $body = [System.Text.Encoding]::UTF8.GetBytes('{"ok":true,"test":"cloudflared-quick-tunnel"}')
+            $ctx.Response.ContentType = 'application/json'
+            $ctx.Response.ContentLength64 = $body.Length
+            $ctx.Response.OutputStream.Write($body, 0, $body.Length)
+            $ctx.Response.Close()
+          }
+          '@ | Set-Content quick-tunnel-origin.ps1
+          $origin = Start-Process powershell.exe -WindowStyle Hidden -PassThru -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$PWD\quick-tunnel-origin.ps1")
+          $origin.Id | Set-Content quick-tunnel-origin.pid
+          $local = $null
+          foreach ($i in 1..15) {
+            try { $local = Invoke-RestMethod 'http://127.0.0.1:18767/health' -TimeoutSec 2; break } catch { Start-Sleep -Seconds 1 }
+          }
+          if (-not $local -or -not $local.ok) { throw 'Throwaway tunnel origin did not answer on 127.0.0.1:18767/health' }
+          Write-Host "Local origin OK: $($local | ConvertTo-Json -Compress)"
+          Invoke-WebRequest 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile cloudflared.exe
+          .\cloudflared.exe --version
+          $tunnel = Start-Process -FilePath "$PWD\cloudflared.exe" -WindowStyle Hidden -PassThru -ArgumentList @('tunnel', '--no-autoupdate', '--url', 'http://127.0.0.1:18767') -RedirectStandardOutput cloudflared-quick.log -RedirectStandardError cloudflared-quick.err.log
+          $tunnel.Id | Set-Content cloudflared-quick.pid
+          $url = $null
+          foreach ($i in 1..60) {
+            Start-Sleep -Seconds 2
+            if ($tunnel.HasExited) { break }
+            $text = (@(Get-Content cloudflared-quick.log, cloudflared-quick.err.log -Raw -ErrorAction SilentlyContinue) -join "`n")
+            if ($text -match 'https://[a-z0-9-]+\.trycloudflare\.com') { $url = $Matches[0]; break }
+          }
+          Get-Content cloudflared-quick.log, cloudflared-quick.err.log -ErrorAction SilentlyContinue | Write-Host
+          if (-not $url) { throw 'Cloudflared Quick Tunnel URL was not found in the cloudflared log' }
+          Write-Host "Quick Tunnel (ephemeral, test only): $url"
+          $ok = $false
+          foreach ($i in 1..20) {
+            try {
+              $remote = Invoke-RestMethod "$url/health" -TimeoutSec 10
+              if ($remote.ok) { Write-Host "Public Quick Tunnel /health OK: $($remote | ConvertTo-Json -Compress)"; $ok = $true; break }
+            } catch { Write-Host "Waiting for Quick Tunnel: $($_.Exception.Message)" }
+            Start-Sleep -Seconds 3
+          }
+          if (-not $ok) { throw "Quick Tunnel did not serve /health at $url/health" }
+          "QUICK_TUNNEL_URL=$url" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          @('### Cloudflared Quick Tunnel (test only)', '', "$url/health", '', 'Ephemeral trycloudflare.com URL; no token, domain, or secrets used.') | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          # Origin + tunnel stay up for the screenshot step; runner teardown ends them.
 
       - name: Screenshot desktop
         shell: powershell
@@ -60,5 +118,7 @@ jobs:
           path: |
             desktop.png
             tests/paint-test.png
+            cloudflared-quick.log
+            cloudflared-quick.err.log
             gui-error.log
           if-no-files-found: warn
