@@ -9,7 +9,7 @@ python3 build-mcpb.py   # writes dist/standby-cua.mcpb, prints sha256 + tool cou
 ```
 
 ## MCP Registry
-1. Attach `dist/standby-cua.mcpb` to the matching GitHub release (v0.2.11).
+1. Attach `dist/standby-cua.mcpb` to the matching GitHub release (v0.2.12).
 2. Put the printed sha256 into `server.json` `packages[0].fileSha256`
    (currently a REPLACE placeholder) and confirm the download URL/version.
 3. Install `mcp-publisher`, run `mcp-publisher login github`, then

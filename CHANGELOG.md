@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.12
+
+- Fix Windows GUI paint crash: LinearGradientBrush now uses the LinearGradientMode enum instead of a string (red-X paint errors). GUI windows now ShowInTaskbar (taskbar/Alt+Tab visible).
+
 ## 0.2.11
 - No console windows: server watchdog, GUI, tray and tunnel now
   start hidden via `launch-hidden.vbs` (wscript, window style 0);

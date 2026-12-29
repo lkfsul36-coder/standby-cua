@@ -82,8 +82,8 @@ function Init-Form($f,[int]$w,[int]$h,[string]$title) {
   Set-FormIcon $f
   $f.Text = $title
   $f.ClientSize = New-Object System.Drawing.Size $w,$h
-  $f.FormBorderStyle='FixedSingle'; $f.MaximizeBox=$false
-  $f.StartPosition='CenterScreen'; $f.AutoScaleMode='Dpi'
+  $f.FormBorderStyle=[System.Windows.Forms.FormBorderStyle]::FixedSingle; $f.MaximizeBox=$false; $f.MinimizeBox=$true; $f.ShowInTaskbar=$true; $f.WindowState=[System.Windows.Forms.FormWindowState]::Normal
+  $f.StartPosition=[System.Windows.Forms.FormStartPosition]::CenterScreen; $f.AutoScaleMode=[System.Windows.Forms.AutoScaleMode]::Dpi
   $f.Font = Fnt 10 $false
   $f.BackColor = C (Pal).bg
   Enable-DoubleBuffer $f
@@ -110,7 +110,7 @@ function New-Card($parent,[int]$x,[int]$y,[int]$w,[int]$h) {
   Enable-DoubleBuffer $card
   $card.Add_Paint({ param($s,$e)
     $pal=Pal; $g=$e.Graphics
-    $g.SmoothingMode='AntiAlias'
+    $g.SmoothingMode=[System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
     $shadow=Get-RoundedPath ($s.Width-2) ($s.Height-2) 16
     $g.TranslateTransform(1,2)
     $sb=New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(28,0,0,0))
@@ -142,7 +142,7 @@ function Add-Logo($parent,[int]$x,[int]$y,[int]$size,[string]$surface) {
   $dot.Size=New-Object System.Drawing.Size $size,$size
   $dot.BackColor=C (Pal)[$surface]
   $dot.Add_Paint({ param($s,$e)
-    $g=$e.Graphics; $g.SmoothingMode='AntiAlias'
+    $g=$e.Graphics; $g.SmoothingMode=[System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
     $b=New-Object System.Drawing.SolidBrush (C (Pal).primary)
     $g.FillEllipse($b,2,2,($s.Width-4),($s.Height-4)); $b.Dispose()
     $pen=New-Object System.Drawing.Pen ([System.Drawing.Color]::White),3
@@ -161,8 +161,8 @@ function New-Pill($parent,[int]$x,[int]$y,[string]$text,[string]$colorHex) {
   $pill.Tag=@{ text=$text; color=$colorHex }
   Enable-DoubleBuffer $pill
   $pill.Add_Paint({ param($s,$e)
-    $g=$e.Graphics; $g.SmoothingMode='AntiAlias'
-    $g.TextRenderingHint='ClearTypeGridFit'
+    $g=$e.Graphics; $g.SmoothingMode=[System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $g.TextRenderingHint=[System.Drawing.Text.TextRenderingHint]::ClearTypeGridFit
     $accent=C $s.Tag.color
     $path=Get-RoundedPath ($s.Width-1) ($s.Height-1) 14
     $fb=New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(34,$accent))
@@ -219,7 +219,7 @@ function Style-Button($b,[bool]$primary) {
   $b.Add_MouseUp({ $b.Tag.down=$false; $b.Invalidate() }.GetNewClosure())
   $b.Add_Paint({ param($s,$e)
     $pal=Pal; $g=$e.Graphics
-    $g.SmoothingMode='AntiAlias'; $g.TextRenderingHint='ClearTypeGridFit'
+    $g.SmoothingMode=[System.Drawing.Drawing2D.SmoothingMode]::AntiAlias; $g.TextRenderingHint=[System.Drawing.Text.TextRenderingHint]::ClearTypeGridFit
     $sb=New-Object System.Drawing.SolidBrush (C $pal[$s.Tag.surface])
     $g.FillRectangle($sb,0,0,$s.Width,$s.Height); $sb.Dispose()
     $inset = if ($s.Tag.down) { 2 } else { 1 }
@@ -229,7 +229,7 @@ function Style-Button($b,[bool]$primary) {
     if ($s.Tag.primary) {
       $top = if ($s.Tag.hover) { $pal.primaryHi } else { $pal.primary }
       $rect=New-Object System.Drawing.Rectangle 0,0,$w,$h
-      $brush=New-Object System.Drawing.Drawing2D.LinearGradientBrush $rect,(C $top),(C $pal.primary),'Vertical'
+      $brush=New-Object System.Drawing.Drawing2D.LinearGradientBrush $rect,(C $top),(C $pal.primary),[System.Drawing.Drawing2D.LinearGradientMode]::Vertical
       $g.FillPath($brush,$path); $brush.Dispose()
       $pen=New-Object System.Drawing.Pen (C '#EA580C'),1
       $g.DrawPath($pen,$path); $pen.Dispose()
@@ -329,7 +329,7 @@ function Show-TunnelWizard {
     (L 'Let an agent on another network reach this PC - no public IP needed.' '讓其他網絡的 agent 連到這台電腦，不用公網 IP。') $null $null)
   $card=New-Card $f 28 96 624 330
   $box = New-Object System.Windows.Forms.TextBox
-  $box.Multiline=$true; $box.ReadOnly=$true; $box.ScrollBars='Vertical'; $box.WordWrap=$true
+  $box.Multiline=$true; $box.ReadOnly=$true; $box.ScrollBars=[System.Windows.Forms.ScrollBars]::Vertical; $box.WordWrap=$true
   $box.Location=New-Object System.Drawing.Point 16,14
   $box.Size=New-Object System.Drawing.Size 592,302
   $box.BorderStyle='None'; $box.BackColor=C (Pal).card; $box.ForeColor=C (Pal).text
@@ -551,10 +551,10 @@ function New-StepCard($parent,[int]$y,[int]$num,[string]$title,[string]$desc,$ac
   $badge.BackColor=C (Pal).card
   $badge.Tag=$num
   $badge.Add_Paint({ param($s,$e)
-    $g=$e.Graphics; $g.SmoothingMode='AntiAlias'
-    $g.TextRenderingHint='ClearTypeGridFit'
+    $g=$e.Graphics; $g.SmoothingMode=[System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $g.TextRenderingHint=[System.Drawing.Text.TextRenderingHint]::ClearTypeGridFit
     $rect=New-Object System.Drawing.Rectangle 1,1,($s.Width-2),($s.Height-2)
-    $brush=New-Object System.Drawing.Drawing2D.LinearGradientBrush $rect,(C (Pal).primaryHi),(C (Pal).primary),'Vertical'
+    $brush=New-Object System.Drawing.Drawing2D.LinearGradientBrush $rect,(C (Pal).primaryHi),(C (Pal).primary),[System.Drawing.Drawing2D.LinearGradientMode]::Vertical
     $g.FillEllipse($brush,$rect); $brush.Dispose()
     $font=Fnt 17 $true
     $tb=New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::White)
@@ -616,7 +616,7 @@ $dot.Location=New-Object System.Drawing.Point 160,18
 $dot.BackColor=C (Pal).card
 Enable-DoubleBuffer $dot
 $dot.Add_Paint({ param($s,$e)
-  $g=$e.Graphics; $g.SmoothingMode='AntiAlias'
+  $g=$e.Graphics; $g.SmoothingMode=[System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
   $ring=New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(36,$script:dotColor))
   $g.FillEllipse($ring,0,0,83,83); $ring.Dispose()
   $core=New-Object System.Drawing.SolidBrush $script:dotColor
