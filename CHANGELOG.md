@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0
+- Linux and macOS support: `cua-server.py` (Python 3 standard library only) speaks the same protocol as Windows (pairing, locked-by-default approval dialog/chat/CLI, queue, audit, shell/files/processes/clipboard, screenshot, input where helpers exist; UIA and per-target admin return clear unsupported errors). `install-linux.sh` (systemd user service) and `install-macos.sh` (LaunchAgent) install per-user with no sudo. Linux protocol test in CI (`tests/test_protocol.py`); macOS not yet tested on a real Mac.
+- No admin needed to install on any platform, verified in the installers: NSIS `RequestExecutionLevel user` + `%LOCALAPPDATA%`, WiX MSI `Scope="perUser"` + LocalAppDataFolder, Linux/macOS per-user scripts.
+- README: platform support table; other projects referred to generically only.
+
 ## 0.1.7
 - Logo: `assets/logo.png` / `logo.svg` / multi-size `logo.ico`, shown at the top of the README, used as the NSIS installer/uninstaller icon, MSI product icon (ARPPRODUCTICON) and GUI window icon. Tray keeps its coloured status dot (offline/locked/approved).
 

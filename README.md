@@ -4,31 +4,28 @@
 
 ### Your agent is on standby. Your PC stays locked until you say yes.
 
-**Standby computer-use MCP for Windows** — an AI agent can connect any time, but sees and controls nothing until you approve on your screen (Windows notification + tray icon with sound; click to review, default **No**) or in chat. The approval popup shows the agent name and purpose, and you choose the duration: 30 minutes, 2 hours, 8 hours, or forever. Full non-admin access after approval; administrator rights are per-target, one-time, and still go through UAC.
+**Standby computer-use MCP for Windows, Linux and macOS** — an AI agent can connect any time, but sees and controls nothing until you approve on your screen (Windows notification + tray icon with sound; click to review, default **No**) or in chat. The approval popup shows the agent name and purpose, and you choose the duration: 30 minutes, 2 hours, 8 hours, or forever. Full non-admin access after approval; administrator rights are per-target, one-time, and still go through UAC.
 
-Current version: **v0.1.7** (beta). This is an AI-assisted project, and on-device testing on Windows is still pending, so treat the first approved session as a test. The GUI follows your Windows display language (English / Chinese) and uses a black-and-white theme.
+Current version: **v0.2.0** (beta). This is an AI-assisted project; Windows and macOS on-device testing is still pending (Linux protocol-tested in CI), so treat the first approved session as a test. **No admin needed to install on any platform** (see Install). The Windows GUI follows your display language (English / Chinese) and uses a black-and-white theme.
 
 [![CI](https://github.com/lkfsul36-coder/standby-cua/actions/workflows/ci.yml/badge.svg)](https://github.com/lkfsul36-coder/standby-cua/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Windows](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D6.svg)](#install)
-[![PowerShell](https://img.shields.io/badge/PowerShell-5.1%2B-5391FE.svg)](#install)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-0078D6.svg)](#install)
+[![No admin](https://img.shields.io/badge/install-no%20admin%20needed-green.svg)](#install)
 [![MCP](https://img.shields.io/badge/protocol-MCP%20over%20HTTP-black.svg)](#tools-36)
 
 ## Why standby-cua?
 
 Most computer-use projects put the agent **on** your PC with its own model, or give it a sandbox. standby-cua is the missing bridge: **your existing agent, remote, on standby, approval-gated.**
 
-| | standby-cua | UI-TARS Desktop | Microsoft UFO |
-|---|---|---|---|
-| Where the agent runs | Anywhere (your agent connects in) | On your PC (own VLM) | On your PC |
-| Standby / autostart | ✅ logon standby, watchdog | ❌ launch per task | ❌ launch per task |
-| Owner approval per session | ✅ notification + tray, click to review, default No / chat, 30m/2h/8h/forever | ❌ | ❌ |
-| Admin rights | ✅ per-target one-time grant + UAC | OS-level | OS-level |
-| Shell / files / processes | ✅ non-admin, audited | GUI only | GUI + APIs |
-| Install | PowerShell 5.1 native, no Node/Python | App + model/API | Python env |
-| Protocol | MCP over HTTP (any MCP agent) | Built-in agent | Built-in agent |
+Other projects show the demand for agent computer-use; standby-cua's
+angle is different: your existing agent, remote, on standby, and nothing
+runs until you approve. Highlights:
 
-*Comparison based on public project descriptions; corrections welcome via issue/PR.*
+- **Standby / autostart:** logon standby on Windows, Linux and macOS, locked by default
+- **Owner approval per session:** popup/dialog (default No) or chat, 30m/2h/8h/forever
+- **Install:** no admin needed on any platform; PowerShell 5.1 native on Windows, Python 3 stdlib on Linux/macOS
+- **Protocol:** MCP over HTTP, any MCP agent, outbound tunnel friendly (no public IP)
 
 ## Quickstart
 
@@ -98,8 +95,8 @@ Most people can't port-forward: CGNAT, dorm/school networks, no inbound IP. stan
 
 Other projects show the demand for tunnel-reachable MCP/computer-use: reaching your own machine from anywhere, with no inbound ports, is a real need. standby-cua brings that reachability to the whole Windows desktop, with an approval gate:
 
-- **Focus:** approval-gated standby desktop (Windows)
-- **Install:** EXE/MSI, or zero-install PowerShell 5.1
+- **Focus:** approval-gated standby desktop (Windows, Linux, macOS)
+- **Install:** no admin needed — EXE/MSI per-user on Windows, `install-linux.sh` / `install-macos.sh` per-user elsewhere
 - **Tunnel:** one-click Quick Tunnel, plus a named tunnel + Cloudflare Access guide
 - **Auth:** per-agent pairing token + Access + **per-session owner approval**
 - **Standby autostart:** logon + watchdog, **locked by default**
@@ -148,15 +145,27 @@ Real captures will be added after first on-device install + approval — no mock
 
 ## Install
 
-Current version: **v0.1.7** (beta; AI-assisted; Windows on-device test
-pending).
+Current version: **v0.2.0** (beta; AI-assisted; Windows/macOS on-device
+test pending, Linux protocol-tested). **No admin needed to install on
+any platform** — every installer is per-user.
 
 **EXE (recommended):** download `standby-cua-setup.exe` from Releases and
 double-click. Per-user install (`%LOCALAPPDATA%\standby-cua`), no admin.
 The installer has **no token fields** — installation succeeds with nothing
 to fill in. Silent: `standby-cua-setup.exe /S`
 
-**MSI:** `msiexec /i standby-cua.msi /qn` — also no token fields.
+**MSI:** `msiexec /i standby-cua.msi /qn` — per-user package
+(`Scope="perUser"`, installs to `%LOCALAPPDATA%\standby-cua`), no admin,
+no token fields.
+
+**Linux (no sudo):** `./install-linux.sh` — installs to
+`~/.local/share/standby-cua`, wrapper in `~/.local/bin`, autostart via a
+systemd **user** service. Then `standby-cua pair-code`.
+
+**macOS (no sudo):** `./install-macos.sh` — installs to
+`~/Library/Application Support/standby-cua`, autostart via a per-user
+LaunchAgent. Then `standby-cua pair-code`. Grant Screen Recording +
+Accessibility to python3 for screenshot/input.
 
 The installers are **unsigned**, so Windows SmartScreen may warn on first
 run (More info → Run anyway). Before running, compare the file's SHA256
@@ -179,6 +188,21 @@ agent pairing.
 
 Optional config env vars: `CUA_PORT` (18766), `CUA_BIND` (127.0.0.1).
 
+## Platform support
+
+| Capability | Windows | Linux | macOS |
+|---|---|---|---|
+| Pairing, approval gate, queue, audit | ✅ GUI popup | ✅ zenity/kdialog dialog or chat/CLI | ✅ native dialog or chat/CLI |
+| Shell / files / processes / clipboard | ✅ | ✅ (clipboard: wl-clipboard/xclip/xsel) | ✅ (pbcopy/pbpaste) |
+| Screenshot | ✅ | ✅ gnome-screenshot/scrot/grim/ImageMagick | ✅ screencapture |
+| Mouse / keyboard | ✅ | ✅ xdotool (X11; Wayland input not yet) | keyboard ✅ AppleScript; mouse needs cliclick |
+| Window list/focus | ✅ | ✅ wmctrl (X11) | apps only, no bounds |
+| UIA tree/invoke, per-target admin | ✅ | ❌ clear unsupported error | ❌ clear unsupported error |
+| Install without admin | ✅ EXE + MSI per-user | ✅ per-user script + systemd user service | ✅ per-user script + LaunchAgent |
+
+Linux/macOS server is `cua-server.py` (Python 3 standard library only, no
+pip packages) speaking the same protocol as the Windows server.
+
 ## Tools (36)
 
 Session: `session_status`, `session_request`, `session_approve_chat`, `session_revoke`
@@ -191,13 +215,15 @@ Writes/deletes under `Windows\` and `Program Files\` are blocked in the file too
 
 ## Limits
 
-- Windows only; elevated (admin) windows may not accept input from this non-admin server (UIPI); lock screen / UAC desktop cannot be captured.
+- Windows: elevated (admin) windows may not accept input from this non-admin server (UIPI); lock screen / UAC desktop cannot be captured.
+- Linux: input/window tools need X11 helpers (xdotool/wmctrl); Wayland screenshot works via grim, Wayland input is not supported yet.
+- macOS: untested on a real Mac yet; mouse needs cliclick + Accessibility, screenshot needs Screen Recording permission.
 - Admin shell output is not captured (separate elevated window).
 - Not yet battle-tested; first approved session should start with `screenshot`.
 
 ## 中文說明
 
-**standby-cua**（v0.1.7，beta，AI 輔助開發，Windows 實機測試待完成）：Windows 待命式 computer-use MCP。Agent 隨時可連，但未經你批准（電腦 popup 預設 No，或聊天批准）看不到也控不了任何東西；popup 顯示 agent 名稱和用途，批准時長可選 30 分鐘／2 小時／8 小時／永久，之後可在設定更改或撤銷。原生 PowerShell 5.1，免裝 Node/Python，預設只綁 `127.0.0.1:18766`，請放在你自己的 tunnel + Access 後面（例如 `cua.example.com`），**不要直接暴露上網**。GUI 跟隨 Windows 顯示語言（英文／中文），黑白主題。
+**standby-cua**（v0.2.0，beta，AI 輔助開發，Windows/macOS 實機測試待完成，Linux 已通過 protocol 測試）：Windows／Linux／macOS 待命式 computer-use MCP。**三個平台安裝都不需要管理員權限**（Windows EXE/MSI 都是 per-user 裝到 `%LOCALAPPDATA%`；Linux `./install-linux.sh`、macOS `./install-macos.sh` 都是 per-user＋用戶級 autostart）。Agent 隨時可連，但未經你批准（電腦 popup 預設 No，或聊天批准）看不到也控不了任何東西；popup 顯示 agent 名稱和用途，批准時長可選 30 分鐘／2 小時／8 小時／永久，之後可在設定更改或撤銷。Windows 原生 PowerShell 5.1；Linux/macOS 用 Python 3 標準庫（`cua-server.py`，免 pip 套件），預設只綁 `127.0.0.1:18766`，請放在你自己的 tunnel + Access 後面（例如 `cua.example.com`），**不要直接暴露上網**。GUI 跟隨 Windows 顯示語言（英文／中文），黑白主題。
 
 - 安裝：EXE／MSI 安裝程式沒有 token 欄位，不填也能安裝成功（未簽名，SmartScreen 可能警告；運行前先核對 Release 頁公布的 SHA256）。安裝後打開 GUI，第一次執行精靈設定自動啟動、隧道（Quick Tunnel 試用或 Named Tunnel，見 [docs/TUNNEL-TUTORIAL.md](docs/TUNNEL-TUTORIAL.md)）和 agent 配對。
 - 配對：在 GUI 選 **Add agent** 得到 6 位數一次性配對碼（10 分鐘過期，錯 5 次失效），agent 以 `POST /pair` 換取自己的永久 per-agent token，之後以 `X-CUA-Token` 標頭連接。配對只是識別身份，不會解鎖。
