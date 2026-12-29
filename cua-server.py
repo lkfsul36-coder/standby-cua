@@ -26,7 +26,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "0.2.12"
+VERSION = "0.2.13"
 IS_MAC = platform.system() == "Darwin"
 PORT = int(os.environ.get("CUA_PORT", "18766"))
 BIND = os.environ.get("CUA_BIND", "127.0.0.1")

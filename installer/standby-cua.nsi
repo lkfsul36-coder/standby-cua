@@ -10,14 +10,14 @@ RequestExecutionLevel user
 !include "nsDialogs.nsh"
 
 !define APPNAME "standby-cua"
-!define VERSION "0.2.12"
+!define VERSION "0.2.13"
 !define PUBLISHER "Ethanforyou"
 
 Name "${APPNAME}"
 OutFile "standby-cua-setup.exe"
 InstallDir "$LOCALAPPDATA\standby-cua"
 InstallDirRegKey HKCU "Software\${APPNAME}" "InstallDir"
-VIProductVersion "0.2.12.0"
+VIProductVersion "0.2.13.0"
 VIAddVersionKey "ProductName" "${APPNAME}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"
@@ -29,6 +29,7 @@ Var OptionsPageDialog
 Var AutoStartBox
 
 !system 'powershell -NoProfile -ExecutionPolicy RemoteSigned -File "..\assets\make-logo.ps1"'
+!system 'powershell -NoProfile -ExecutionPolicy RemoteSigned -File "..\launcher\build-launcher.ps1"'
 !define MUI_ICON "..\assets\logo.ico"
 !define MUI_UNICON "..\assets\logo.ico"
 !define MUI_FINISHPAGE_TEXT "standby-cua is installed. Setup continues in the GUI first-run wizard (pairing code + tunnel) - no tokens were needed for this install."
@@ -46,7 +47,7 @@ Page custom OptionsPageCreate OptionsPageLeave
 !insertmacro MUI_LANGUAGE "English"
 
 Function LaunchGui
-  Exec 'wscript.exe "$INSTDIR\launch-hidden.vbs" gui'
+  Exec '"$INSTDIR\standby-cua.exe" gui'
 FunctionEnd
 
 Function .onInit
@@ -96,6 +97,7 @@ Section "Install"
   File "..\overlay-cua.ps1"
   File "..\open-gui.bat"
   File "..\launch-hidden.vbs"
+  File "..\standby-cua.exe"
   File "..\README.md"
   File "..\LICENSE"
   File "..\SECURITY.md"
@@ -117,10 +119,10 @@ Section "Install"
   ${EndIf}
 
   CreateDirectory "$SMPROGRAMS\standby-cua"
-  CreateShortcut "$SMPROGRAMS\standby-cua\Start standby-cua.lnk" "wscript.exe" '"$INSTDIR\launch-hidden.vbs" server' "$INSTDIR\assets\logo.ico"
-  CreateShortcut "$SMPROGRAMS\standby-cua\standby-cua.lnk" "wscript.exe" '"$INSTDIR\launch-hidden.vbs" gui' "$INSTDIR\assets\logo.ico"
-  CreateShortcut "$SMPROGRAMS\standby-cua\Stop standby-cua.lnk" "wscript.exe" '"$INSTDIR\launch-hidden.vbs" stop' "$INSTDIR\assets\logo.ico"
-  CreateShortcut "$SMPROGRAMS\standby-cua\Open audit log.lnk" "wscript.exe" '"$INSTDIR\launch-hidden.vbs" open-log' "$INSTDIR\assets\logo.ico"
+  CreateShortcut "$SMPROGRAMS\standby-cua\Start standby-cua.lnk" "$INSTDIR\standby-cua.exe" "server" "$INSTDIR\standby-cua.exe"
+  CreateShortcut "$SMPROGRAMS\standby-cua\standby-cua.lnk" "$INSTDIR\standby-cua.exe" "gui" "$INSTDIR\standby-cua.exe"
+  CreateShortcut "$SMPROGRAMS\standby-cua\Stop standby-cua.lnk" "$INSTDIR\standby-cua.exe" "stop" "$INSTDIR\standby-cua.exe"
+  CreateShortcut "$SMPROGRAMS\standby-cua\Open audit log.lnk" "$INSTDIR\standby-cua.exe" "open-log" "$INSTDIR\standby-cua.exe"
   CreateShortcut "$SMPROGRAMS\standby-cua\Uninstall.lnk" "$INSTDIR\Uninstall.exe"
 
   WriteRegStr HKCU "Software\${APPNAME}" "InstallDir" "$INSTDIR"
@@ -134,7 +136,7 @@ Section "Install"
   ; Open the GUI wizard now (single-instance mutex makes the finish-page
   ; checkbox launch a no-op duplicate). Silent installs stay silent.
   ${IfNot} ${Silent}
-    Exec 'wscript.exe "$INSTDIR\launch-hidden.vbs" gui'
+    Exec '"$INSTDIR\standby-cua.exe" gui'
   ${EndIf}
 SectionEnd
 
@@ -165,6 +167,7 @@ Section "Uninstall"
   Delete "$INSTDIR\LICENSE"
   Delete "$INSTDIR\SECURITY.md"
   Delete "$INSTDIR\VERSION"
+  Delete "$INSTDIR\standby-cua.exe"
   Delete "$INSTDIR\assets\logo.ico"
   Delete "$INSTDIR\assets\logo.png"
   RMDir "$INSTDIR\assets"

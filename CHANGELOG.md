@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.12
+## 0.2.13
 
 - Fix Windows GUI paint crash: LinearGradientBrush now uses the LinearGradientMode enum instead of a string (red-X paint errors). GUI windows now ShowInTaskbar (taskbar/Alt+Tab visible).
 

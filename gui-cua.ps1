@@ -11,6 +11,12 @@ trap {
   # launcher (launch-hidden.vbs) shows the error message box
   exit 1
 }
+# Own taskbar identity (not PowerShell): explicit AppUserModelID so Windows
+# groups this window under standby-cua with the app logo, like WARP.
+try {
+  Add-Type -Namespace StandbyCua -Name Shell -MemberDefinition '[System.Runtime.InteropServices.DllImport("shell32.dll")] public static extern int SetCurrentProcessExplicitAppUserModelID([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] string appID);'
+  [void][StandbyCua.Shell]::SetCurrentProcessExplicitAppUserModelID('Ethanforyou.standby-cua')
+} catch {}
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
 [System.Windows.Forms.Application]::SetCompatibleTextRenderingDefault($false)
@@ -229,7 +235,7 @@ function Style-Button($b,[bool]$primary) {
     if ($s.Tag.primary) {
       $top = if ($s.Tag.hover) { $pal.primaryHi } else { $pal.primary }
       $rect=New-Object System.Drawing.Rectangle 0,0,$w,$h
-      $brush=New-Object System.Drawing.Drawing2D.LinearGradientBrush $rect,(C $top),(C $pal.primary),[System.Drawing.Drawing2D.LinearGradientMode]::Vertical
+      $brush=[System.Drawing.Drawing2D.LinearGradientBrush]::new([System.Drawing.Point]::new(0,0),[System.Drawing.Point]::new(0,[Math]::Max(1,$h)),(C $top),(C $pal.primary))
       $g.FillPath($brush,$path); $brush.Dispose()
       $pen=New-Object System.Drawing.Pen (C '#EA580C'),1
       $g.DrawPath($pen,$path); $pen.Dispose()
@@ -554,7 +560,7 @@ function New-StepCard($parent,[int]$y,[int]$num,[string]$title,[string]$desc,$ac
     $g=$e.Graphics; $g.SmoothingMode=[System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
     $g.TextRenderingHint=[System.Drawing.Text.TextRenderingHint]::ClearTypeGridFit
     $rect=New-Object System.Drawing.Rectangle 1,1,($s.Width-2),($s.Height-2)
-    $brush=New-Object System.Drawing.Drawing2D.LinearGradientBrush $rect,(C (Pal).primaryHi),(C (Pal).primary),[System.Drawing.Drawing2D.LinearGradientMode]::Vertical
+    $brush=[System.Drawing.Drawing2D.LinearGradientBrush]::new([System.Drawing.Point]::new($rect.X,$rect.Y),[System.Drawing.Point]::new($rect.X,$rect.Y+[Math]::Max(1,$rect.Height)),(C (Pal).primaryHi),(C (Pal).primary))
     $g.FillEllipse($brush,$rect); $brush.Dispose()
     $font=Fnt 17 $true
     $tb=New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::White)

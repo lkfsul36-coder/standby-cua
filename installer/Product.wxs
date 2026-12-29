@@ -4,7 +4,7 @@
      No tokens at install: install succeeds with none, and setup happens
      after install in the GUI first-run wizard (pairing code + tunnel). -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="standby-cua" Manufacturer="Ethanforyou" Version="0.2.12.0"
+  <Package Name="standby-cua" Manufacturer="Ethanforyou" Version="0.2.13.0"
            UpgradeCode="8F4B2C1A-7D3E-4A5B-9C6D-1E2F3A4B5C6D" Scope="perUser">
     <Icon Id="AppIcon" SourceFile="..\assets\logo.ico" />
     <Property Id="ARPPRODUCTICON" Value="AppIcon" />
@@ -37,6 +37,7 @@
       <Component><File Source="..\overlay-cua.ps1" /></Component>
       <Component><File Source="..\open-gui.bat" /></Component>
       <Component><File Source="..\launch-hidden.vbs" /></Component>
+      <Component><File Id="LauncherExe" Source="..\standby-cua.exe" Name="standby-cua.exe" /></Component>
       <Component><File Source="..\README.md" /></Component>
       <Component><File Source="..\LICENSE" /></Component>
       <Component><File Source="..\SECURITY.md" /></Component>
@@ -51,10 +52,10 @@
     </ComponentGroup>
     <ComponentGroup Id="Shortcuts" Directory="AppMenuFolder">
       <Component>
-        <Shortcut Id="StartShortcut" Name="Start standby-cua" Target="[WindowsFolder]System32\wscript.exe" Arguments='"[INSTALLFOLDER]launch-hidden.vbs" server' WorkingDirectory="INSTALLFOLDER" Icon="AppIcon" />
-        <Shortcut Id="GuiShortcut" Name="standby-cua" Target="[WindowsFolder]System32\wscript.exe" Arguments='"[INSTALLFOLDER]launch-hidden.vbs" gui' WorkingDirectory="INSTALLFOLDER" Icon="AppIcon" />
-        <Shortcut Id="StopShortcut" Name="Stop standby-cua" Target="[WindowsFolder]System32\wscript.exe" Arguments='"[INSTALLFOLDER]launch-hidden.vbs" stop' WorkingDirectory="INSTALLFOLDER" Icon="AppIcon" />
-        <Shortcut Id="LogShortcut" Name="Open audit log" Target="[WindowsFolder]System32\wscript.exe" Arguments='"[INSTALLFOLDER]launch-hidden.vbs" open-log' WorkingDirectory="INSTALLFOLDER" Icon="AppIcon" />
+        <Shortcut Id="StartShortcut" Name="Start standby-cua" Target="[#LauncherExe]" Arguments="server" WorkingDirectory="INSTALLFOLDER" Icon="AppIcon" />
+        <Shortcut Id="GuiShortcut" Name="standby-cua" Target="[#LauncherExe]" Arguments="gui" WorkingDirectory="INSTALLFOLDER" Icon="AppIcon" />
+        <Shortcut Id="StopShortcut" Name="Stop standby-cua" Target="[#LauncherExe]" Arguments="stop" WorkingDirectory="INSTALLFOLDER" Icon="AppIcon" />
+        <Shortcut Id="LogShortcut" Name="Open audit log" Target="[#LauncherExe]" Arguments="open-log" WorkingDirectory="INSTALLFOLDER" Icon="AppIcon" />
         <RemoveFolder Id="RemoveAppMenu" On="uninstall" />
         <RegistryValue Root="HKCU" Key="Software\standby-cua" Name="Shortcuts"
                        Type="integer" Value="1" KeyPath="yes" />
@@ -70,7 +71,7 @@
                   ExeCommand="cmd.exe /c schtasks /Delete /F /TN standby-cua &amp; schtasks /Delete /F /TN standby-cua-tunnel"
                   Return="ignore" />
     <CustomAction Id="LaunchGui" Directory="INSTALLFOLDER" Execute="immediate" Impersonate="yes"
-                  ExeCommand="[WindowsFolder]System32\wscript.exe &quot;[INSTALLFOLDER]launch-hidden.vbs&quot; gui"
+                  ExeCommand="&quot;[INSTALLFOLDER]standby-cua.exe&quot; gui"
                   Return="ignore" />
     <InstallExecuteSequence>
       <Custom Action="CreateTask" After="InstallFiles" Condition="NOT Installed" />
