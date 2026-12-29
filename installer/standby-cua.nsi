@@ -10,14 +10,14 @@ RequestExecutionLevel user
 !include "nsDialogs.nsh"
 
 !define APPNAME "standby-cua"
-!define VERSION "0.3.2"
+!define VERSION "0.3.6"
 !define PUBLISHER "Ethanforyou"
 
 Name "${APPNAME}"
 OutFile "standby-cua-setup.exe"
 InstallDir "$LOCALAPPDATA\standby-cua"
 InstallDirRegKey HKCU "Software\${APPNAME}" "InstallDir"
-VIProductVersion "0.3.2.0"
+VIProductVersion "0.3.6.0"
 VIAddVersionKey "ProductName" "${APPNAME}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"
@@ -142,9 +142,19 @@ Section "Install"
 SectionEnd
 
 Section "Uninstall"
+  ; Stop tasks first so watchdogs cannot respawn, then kill every
+  ; standby-cua process (native sidecar + legacy scripts), twice.
+  nsExec::ExecToLog 'schtasks /End /TN "standby-cua"'
+  nsExec::ExecToLog 'schtasks /End /TN "standby-cua-tunnel"'
   nsExec::ExecToLog 'schtasks /Delete /F /TN "standby-cua"'
   nsExec::ExecToLog 'schtasks /Delete /F /TN "standby-cua-tunnel"'
-  nsExec::ExecToLog 'powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $$_.CommandLine -match ''cua-server|run-cua|launch-hidden|cloudflared'' } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"'
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "standby-cua"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "standby-cua-tunnel"
+  nsExec::ExecToLog 'powershell -NoProfile -ExecutionPolicy RemoteSigned -Command "$$me=$$PID; $$parent=(Get-CimInstance Win32_Process -Filter \"ProcessId=$$me\").ParentProcessId; 1..2 | ForEach-Object { Get-CimInstance Win32_Process | Where-Object { $$_.ProcessId -ne $$me -and $$_.ProcessId -ne $$parent -and ($$_.CommandLine -match ''standby-cua|cua-server|gui-cua|tray-cua|overlay-cua|launch-hidden|approve-.*-popup'' -or $$_.ExecutablePath -like ''*standby-cua*'') } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep -Milliseconds 700 }"'
+  nsExec::ExecToLog 'taskkill /F /IM standby-cua-server.exe'
+  Sleep 500
+  Delete "$DESKTOP\standby-cua.lnk"
+  Delete "$SMSTARTUP\standby-cua.lnk"
   RMDir /r "$SMPROGRAMS\standby-cua"
   ; Program files (always removed)
   Delete "$INSTDIR\cua-server.ps1"
@@ -176,12 +186,18 @@ Section "Uninstall"
   Delete "$INSTDIR\docs\TUNNEL-TUTORIAL.md"
   RMDir "$INSTDIR\docs"
   Delete "$INSTDIR\cloudflared.exe"
+  Delete "$INSTDIR\server.log"
+  Delete "$INSTDIR\gui-error.log"
+  Delete "$INSTDIR\tray-error.log"
+  Delete "$INSTDIR\tunnel.log"
   Delete "$INSTDIR\Uninstall.exe"
   ; Settings + audit log: ask (silent uninstall keeps them).
   ${IfNot} ${Silent}
     MessageBox MB_YESNO "Keep your standby-cua settings and audit log in $INSTDIR?$\r$\n$\r$\nYes = keep them (pairing, settings and audit log stay for a future reinstall).$\r$\nNo = delete them too." IDYES keepSettings
     Delete "$INSTDIR\agents.json"
     Delete "$INSTDIR\settings.json"
+    Delete "$INSTDIR\config.json"
+    Delete "$INSTDIR\tunnel.json"
     Delete "$INSTDIR\pairing.json"
     Delete "$INSTDIR\queue.json"
     Delete "$INSTDIR\token.txt"

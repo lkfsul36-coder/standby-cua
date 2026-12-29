@@ -8,7 +8,7 @@ import { ShieldCheck, Lock, Download, RefreshCw, Unlock, Eye, MousePointer2, Plu
 
 type Agent={id:string;name:string;mode:string;approved:boolean;approvalMode:string;approvedUntil:string|null}
 type State={version:string;agents:Agent[];controller:string|null;tunnel:{mode:string;url:string|null;stable:boolean};tunnelChoice:string|null;firstRunDone:boolean;reduceAnimations:boolean;pending:{agentId:string;agentName:string;purpose:string;requested:string}|null;queue:string[];autoCheckUpdates:boolean}
-const demo:State={version:'0.3.5',agents:[{id:'1',name:'Muse',mode:'guide',approved:false,approvalMode:'none',approvedUntil:null}],controller:null,tunnel:{mode:'none',url:null,stable:false},tunnelChoice:null,firstRunDone:false,reduceAnimations:false,pending:null,queue:[],autoCheckUpdates:true}
+const demo:State={version:'0.3.6',agents:[{id:'1',name:'Muse',mode:'guide',approved:false,approvalMode:'none',approvedUntil:null}],controller:null,tunnel:{mode:'none',url:null,stable:false},tunnelChoice:null,firstRunDone:false,reduceAnimations:false,pending:null,queue:[],autoCheckUpdates:true}
 // Tauri v2 injects __TAURI_INTERNALS__ into the desktop webview; a plain
 // browser preview has neither that nor isTauri(). Only the preview is
 // read-only — inside the desktop app, surface the real backend error

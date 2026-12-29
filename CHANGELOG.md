@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.6
+
+- Uninstaller cleanup fix: stops/deletes scheduled tasks and autostart entries first, kills native sidecar + legacy PowerShell watchdog/GUI/tray/tunnel processes (twice, so respawns die too), removes Start Menu/desktop/startup shortcuts and all legacy script/log files, then asks keep/delete settings + audit log (Q44; silent keeps). Native Tauri installer also removes the legacy PowerShell install on install (NSIS hooks), so the old watchdog can no longer pop up after upgrading.
+
 ## 0.3.5
 
 - Auto check for updates on startup (GitHub releases): GUI banner notifies when a newer version exists, one click opens the installer download. No silent install (Q20). Settings: auto-check toggle (default on) + Check now.

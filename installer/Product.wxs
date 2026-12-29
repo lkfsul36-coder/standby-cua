@@ -4,7 +4,7 @@
      No tokens at install: install succeeds with none, and setup happens
      after install in the GUI first-run wizard (pairing code + tunnel). -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="standby-cua" Manufacturer="Ethanforyou" Version="0.3.2.0"
+  <Package Name="standby-cua" Manufacturer="Ethanforyou" Version="0.3.6.0"
            UpgradeCode="8F4B2C1A-7D3E-4A5B-9C6D-1E2F3A4B5C6D" Scope="perUser">
     <Icon Id="AppIcon" SourceFile="..\assets\logo.ico" />
     <Property Id="ARPPRODUCTICON" Value="AppIcon" />
@@ -69,7 +69,7 @@
                   ExeCommand="schtasks /Create /F /TN standby-cua /SC ONLOGON /TR &quot;wscript.exe \&quot;[INSTALLFOLDER]launch-hidden.vbs\&quot; server&quot;"
                   Return="ignore" />
     <CustomAction Id="DeleteTasks" Directory="INSTALLFOLDER" Execute="deferred" Impersonate="yes"
-                  ExeCommand="cmd.exe /c schtasks /Delete /F /TN standby-cua &amp; schtasks /Delete /F /TN standby-cua-tunnel"
+                  ExeCommand="cmd.exe /c schtasks /End /TN standby-cua &amp; schtasks /End /TN standby-cua-tunnel &amp; schtasks /Delete /F /TN standby-cua &amp; schtasks /Delete /F /TN standby-cua-tunnel &amp; taskkill /F /IM standby-cua-server.exe &amp; powershell -NoProfile -ExecutionPolicy RemoteSigned -Command &quot;Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'standby-cua|cua-server|gui-cua|tray-cua|overlay-cua|launch-hidden' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }&quot;"
                   Return="ignore" />
     <CustomAction Id="LaunchGui" Directory="INSTALLFOLDER" Execute="immediate" Impersonate="yes"
                   ExeCommand="&quot;[INSTALLFOLDER]standby-cua.exe&quot; gui"
