@@ -16,6 +16,9 @@ On Windows, standby-cua runs with **no console/cmd windows**: the server, GUI, t
 [![MCP](https://img.shields.io/badge/protocol-MCP%20over%20HTTP-black.svg)](#tools-40)
 [![lkfsul36-coder/standby-cua MCP server](https://glama.ai/mcp/servers/lkfsul36-coder/standby-cua/badges/score.svg)](https://glama.ai/mcp/servers/lkfsul36-coder/standby-cua)
 
+
+**▶ [Try the interactive UI demo](https://lkfsul36-coder.github.io/standby-cua/demo/)** — mock data in your browser, no PC connected. Also listed on [Glama](https://glama.ai/mcp/servers/lkfsul36-coder/standby-cua).
+
 Stdio clients/registries: `python3 bridge.py` (env `STANDBY_CUA_URL`, `STANDBY_CUA_TOKEN`) lists the 40 tools and forwards to your local server; `python3 build-mcpb.py` builds the `.mcpb` bundle for MCP Registry/Smithery.
 
 ## Install → Pair → Approve

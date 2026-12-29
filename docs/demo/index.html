@@ -1,0 +1,106 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>standby-cua — Interactive UI Demo</title>
+<meta name="description" content="Try the standby-cua UI in your browser. Demo only: mock data, no PC is connected or controlled.">
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,sans-serif;background:radial-gradient(900px 500px at 50% -10%,#3a1c05,#0a0a0b 60%);color:#fafafa;min-height:100vh}
+.wrap{max-width:880px;margin:auto;padding:28px 20px 110px}header{display:flex;justify-content:space-between;align-items:center}
+.logo{display:flex;gap:12px;align-items:center}.mark{width:44px;height:44px;border-radius:14px;background:#18181b;border:1px solid #27272a;display:grid;place-items:center;color:#fb923c;font-size:22px}
+.sub{color:#a1a1aa;font-size:12px}.pill{border:1px solid #3f3f46;border-radius:999px;padding:6px 12px;font-size:11px;letter-spacing:.12em;color:#d4d4d8}
+.banner{margin:22px 0;padding:14px 18px;border:1px solid #9a3412;background:#431407;border-radius:16px;color:#fed7aa;font-size:14px;line-height:1.6}
+h1{font-size:38px;letter-spacing:-.03em;margin:18px 0 8px}.lead{color:#a1a1aa;line-height:1.7;max-width:640px}
+.card{background:rgba(24,24,27,.85);border:1px solid #27272a;border-radius:22px;padding:22px;margin:14px 0}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}@media(max-width:640px){.grid{grid-template-columns:1fr}h1{font-size:30px}}
+button{font:inherit;cursor:pointer;border:0;border-radius:999px;padding:13px 20px;font-weight:700;background:#27272a;color:#fafafa;transition:.15s}
+button:hover{transform:translateY(-1px)}button.primary{background:#f97316;color:#fff;box-shadow:0 8px 30px #f9731655;width:100%}
+button.ghost{width:100%}input{width:100%;padding:13px 16px;border-radius:999px;border:1px solid #3f3f46;background:#09090b;color:#fafafa;margin:10px 0}
+.small{font-size:13px;color:#a1a1aa;line-height:1.65}.orange{color:#fb923c}.blue{color:#38bdf8}
+.status{text-align:center;padding:34px 20px}.ring{width:112px;height:112px;margin:auto;border-radius:50%;border:1px solid #3f3f46;background:#18181b;display:grid;place-items:center;font-size:42px}
+.ring.on{border-color:#f97316;box-shadow:0 0 0 10px #f9731615,0 0 60px #f9731644}
+nav{position:fixed;left:50%;transform:translateX(-50%);bottom:22px;display:flex;gap:4px;background:#18181bee;border:1px solid #27272a;border-radius:999px;padding:6px;backdrop-filter:blur(10px)}
+nav button{background:transparent;color:#d4d4d8;padding:11px 18px}nav button.active{background:#f97316;color:#fff}
+section{display:none}section.show{display:block;animation:up .25s ease}@keyframes up{from{opacity:0;transform:translateY(8px)}}
+.toast{position:fixed;top:20px;left:50%;transform:translateX(-50%) translateY(-80px);background:#14532d;color:#dcfce7;padding:12px 20px;border-radius:999px;font-weight:700;transition:.25s;z-index:9}
+.toast.show{transform:translateX(-50%)}
+.invite{position:fixed;right:20px;bottom:96px;width:min(360px,calc(100vw - 40px));background:#18181b;border:1px solid #f97316;border-radius:22px;padding:20px;box-shadow:0 24px 70px #000c;transform:translateY(30px);opacity:0;pointer-events:none;transition:.3s;z-index:8}
+.invite.show{transform:none;opacity:1;pointer-events:auto}.seg{display:flex;background:#09090b;border-radius:999px;padding:4px;margin:12px 0}.seg button{flex:1;background:transparent;padding:9px}.seg button.sel{background:#f97316;color:#fff}
+.code{font-size:42px;font-weight:800;letter-spacing:.18em;text-align:center;padding:16px}
+.agent{display:flex;justify-content:space-between;align-items:center;gap:12px}.avatar{width:42px;height:42px;border-radius:50%;display:grid;place-items:center;background:#27272a;border:2px solid #38bdf8;font-weight:800}
+.frame{outline:3px solid #f97316;outline-offset:-3px;border-radius:18px;padding:18px;position:relative}
+.cursor{position:absolute;right:34px;top:44px;color:#f97316;font-size:26px;filter:drop-shadow(0 2px 6px #000)}
+a{color:#fb923c}.row{display:flex;gap:10px;flex-wrap:wrap}.row button{flex:1}
+.switch{width:52px;height:30px;border-radius:999px;background:#3f3f46;position:relative;padding:0}.switch:after{content:"";position:absolute;left:4px;top:4px;width:22px;height:22px;border-radius:50%;background:#fff;transition:.2s}.switch.on{background:#f97316}.switch.on:after{left:26px}
+</style></head><body>
+<div class="toast" id="toast">Copied ✓</div>
+<div class="wrap">
+<header><div class="logo"><div class="mark">⏻</div><div><b>standby-cua</b><div class="sub">AI points, you approve · UI demo</div></div></div><span class="pill" id="lockPill">🔒 LOCKED</span></header>
+<div class="banner"><b>Interactive demo only.</b> This page uses mock data in your browser — no PC is connected, paired, or controlled, and nothing you type leaves this page. The real desktop app is fully functional; download it from <a href="https://github.com/lkfsul36-coder/standby-cua/releases">GitHub Releases</a>.</div>
+
+<section id="home" class="show">
+ <div class="card status"><div class="ring" id="ring">🔒</div><h1 id="statusTitle">Locked &amp; standing by</h1>
+ <p class="lead" style="margin:auto">Agents can connect any time, but nothing runs until you approve on this screen. Guide mode: AI points, you click.</p>
+ <p><button class="primary" style="max-width:340px" onclick="invite()">▶ Simulate an approval request</button></p></div>
+ <div class="grid">
+  <div class="card"><b>1 · Add agent</b><p class="small">Copy one prompt — pairing code, tunnel URL and control instructions included.</p><button class="ghost" onclick="go('agents')">Try it</button></div>
+  <div class="card"><b>2 · Tunnel</b><p class="small">No public IP needed. Quick Tunnel to try, Named Tunnel long-term.</p><button class="ghost" onclick="go('tunnel')">Choose</button></div>
+  <div class="card"><b>3 · Approve</b><p class="small">Game-invite popup, Guide or Control, default No, you pick the duration.</p><button class="ghost" onclick="invite()">See popup</button></div>
+  <div class="card"><b>Guide mode</b><p class="small">Orange frame + orange AI cursor. AI points, you click.</p><button class="ghost" onclick="guide()">Preview guide</button></div>
+ </div>
+ <div class="card frame" id="guideBox" style="display:none"><div class="cursor">➤</div><b class="orange">Guide · Step 1 of 3</b>
+ <p class="small">Click <b>Save</b> to keep your changes. <span class="blue">Why:</span> the agent never clicks for you in Guide mode.</p>
+ <div class="row"><button onclick="toast('Help requested — agent would explain this step')">Help</button><button onclick="toast('Step complete ✓')">Next</button><button onclick="document.getElementById('guideBox').style.display='none'">Close</button></div></div>
+</section>
+
+<section id="agents">
+ <h1>Add agent</h1><p class="lead">Your agent doesn't know this app yet — copy the prompt and paste it to your agent. It explains pairing and how to control.</p>
+ <div class="card"><div class="small" style="text-align:center">Pairing code (mock, one-time, 10 minutes)</div><div class="code" id="code">922816</div>
+ <button class="primary" onclick="copyPrompt()">Copy prompt</button>
+ <div class="row" style="margin-top:10px"><button onclick="toast('Code copied ✓')">Copy code</button><button onclick="newCode()">New code</button></div></div>
+ <div class="card agent"><div style="display:flex;gap:12px;align-items:center"><div class="avatar">M</div><div><b>Muse</b><div class="small"><span class="blue">Guide</span> · locked, waiting for approval</div></div></div><button onclick="invite()">Approve…</button></div>
+ <div class="card agent"><div style="display:flex;gap:12px;align-items:center"><div class="avatar" style="border-color:#f97316">C</div><div><b>Cursor</b><div class="small"><span class="orange">Control</span> · approved 1h 42m left</div></div></div><button onclick="lockAll()">Lock</button></div>
+</section>
+
+<section id="tunnel">
+ <h1>Tunnel</h1><p class="lead">No public IP needed. Your agent reaches this PC through an outbound tunnel.</p>
+ <div class="grid">
+  <div class="card"><div style="font-size:24px">⚡</div><h3>Quick Tunnel</h3><p class="small">Try it now. No Cloudflare account, instant temporary URL. URL changes on restart.</p>
+  <button class="primary" onclick="quick()">Start Quick Tunnel</button><p class="small" id="quickUrl"></p></div>
+  <div class="card"><div style="font-size:24px">🔗</div><h3>Named Tunnel + Access</h3><p class="small">Stable URL for everyday use. Needs your domain on Cloudflare (free cc.cd / dpdns.org work).</p>
+  <input placeholder="Hostname, e.g. cua.your-domain.com"><input type="password" placeholder="Paste tunnel token (demo: not sent anywhere)">
+  <button class="ghost" onclick="toast('Demo only — token was not stored or sent')">Save + start</button></div>
+ </div>
+ <div class="card small">1. Cloudflare → Zero Trust → Networks → Tunnels → Create tunnel<br>2. Copy only the tunnel token, paste it above<br>3. Public Hostname: cua.your-domain.com → http://127.0.0.1:18766<br>4. Access app + service token for your agent</div>
+</section>
+
+<section id="settings">
+ <h1>Settings</h1>
+ <div class="card agent"><div><b>Reduce animations</b><div class="small">General · calmer popup, halo and cursor</div></div><button class="switch" id="anim" aria-label="Reduce animations" onclick="this.classList.toggle('on');toast('Setting saved (demo)')"></button></div>
+ <div class="card"><b>Audit log</b><p class="small">Text only, kept 30 days.<br><code>12:41 Muse · guide_show · “Save button”</code><br><code>12:42 Cursor · screen_capture · approved Control</code></p></div>
+ <div class="card"><b>Lock everything</b><p class="small">Revoke all agents instantly. They must ask again.</p><button class="primary" onclick="lockAll()">Lock all now</button></div>
+ <p class="small">Real app: <a href="https://github.com/lkfsul36-coder/standby-cua">github.com/lkfsul36-coder/standby-cua</a> · <a href="https://glama.ai/mcp/servers/lkfsul36-coder/standby-cua">Glama listing</a></p>
+</section>
+</div>
+
+<div class="invite" id="invite"><b>🎮 Muse wants to connect</b><p class="small">Purpose: “Help me organise my desktop files”</p>
+<div class="seg"><button id="segGuide" class="sel" onclick="seg('Guide')">Guide — AI points</button><button id="segControl" onclick="seg('Control')">Control</button></div>
+<div class="seg"><button onclick="dur(this)">30m</button><button class="sel" onclick="dur(this)">2h</button><button onclick="dur(this)">8h</button><button onclick="dur(this)">Forever</button></div>
+<div class="row"><button onclick="decline()">Decline</button><button class="primary" style="width:auto" onclick="accept()">Accept</button></div>
+<p class="small">Default is No · auto-declines in <span id="count">90</span>s (demo)</p></div>
+
+<nav><button class="active" data-t="home" onclick="go('home')">✦ Home</button><button data-t="agents" onclick="go('agents')">👥 Agents</button><button data-t="tunnel" onclick="go('tunnel')">🌐 Tunnel</button><button data-t="settings" onclick="go('settings')">⚙ Settings</button></nav>
+<script>
+let mode='Guide',timer;
+function go(id){document.querySelectorAll('section').forEach(s=>s.classList.toggle('show',s.id===id));document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.t===id));scrollTo({top:0,behavior:'smooth'})}
+function toast(m){const t=document.getElementById('toast');t.textContent=m;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),2200)}
+function invite(){const i=document.getElementById('invite');i.classList.add('show');let n=90;clearInterval(timer);timer=setInterval(()=>{document.getElementById('count').textContent=--n;if(n<=0)decline()},1000)}
+function seg(m){mode=m;segGuide.classList.toggle('sel',m==='Guide');segControl.classList.toggle('sel',m==='Control')}
+function dur(b){[...b.parentNode.children].forEach(x=>x.classList.remove('sel'));b.classList.add('sel')}
+function accept(){clearInterval(timer);inviteEl();ring.classList.add('on');ring.textContent='➤';statusTitle.textContent='Muse · '+mode+' mode';lockPill.textContent='🟠 '+mode.toUpperCase();toast('Approved — '+mode+' (demo)');go('home')}
+function decline(){clearInterval(timer);inviteEl();toast('Declined — stayed locked')}
+function inviteEl(){document.getElementById('invite').classList.remove('show')}
+function lockAll(){ring.classList.remove('on');ring.textContent='🔒';statusTitle.textContent='Locked & standing by';lockPill.textContent='🔒 LOCKED';toast('Locked ✓')}
+function guide(){go('home');guideBox.style.display='block';guideBox.scrollIntoView({behavior:'smooth'})}
+function newCode(){code.textContent=String(Math.floor(100000+Math.random()*900000));toast('Pairing code ready ✓')}
+function quick(){quickUrl.textContent='Starting…';setTimeout(()=>{quickUrl.innerHTML='https://demo-words-here.trycloudflare.com <span class="orange">(mock URL)</span>';toast('Quick Tunnel ready (demo)')},700)}
+async function copyPrompt(){const p='Connect to my standby-cua MCP server.\nPair: POST https://demo.trycloudflare.com/pair {"code":"'+code.textContent+'","agent_name":"<your name>"}\nThen MCP: https://demo.trycloudflare.com/mcp with X-CUA-Token header.\nCall session_status, then session_request. I approve Guide/Control on my PC; you start locked.\nHow to control: tools/list (40 tools), screenshot first, Guide = you point I click, orange cursor/frame while active, audit logged, revoke any time.';
+try{await navigator.clipboard.writeText(p);toast('Prompt copied ✓ — paste it to your agent')}catch{toast('Clipboard blocked by browser')}}
+</script></body></html>
