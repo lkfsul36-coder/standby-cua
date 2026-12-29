@@ -56,6 +56,22 @@ $exitItem = $menu.Items.Add('Exit tray (server keeps running)')
 $exitItem.Add_Click({ $notify.Visible = $false; [System.Windows.Forms.Application]::Exit() })
 $notify.ContextMenuStrip = $menu
 
+# breathing orange dot while an approval request is pending
+$script:reduceAnim = $false
+try { $cfg = Get-Content (Join-Path $PSScriptRoot 'config.json') -Raw | ConvertFrom-Json; if ($null -ne $cfg.reduceAnimations) { $script:reduceAnim = [bool]$cfg.reduceAnimations } } catch {}
+$script:breath = 0
+$breathTimer = New-Object System.Windows.Forms.Timer
+$breathTimer.Interval = 140
+$breathTimer.Add_Tick({
+  if (Test-Path (Join-Path $PSScriptRoot 'approval-request.json')) {
+    $script:breath++
+    $phase = if ($script:reduceAnim) { 0.7 } else { 0.5 + 0.5 * [Math]::Sin($script:breath / 3.0) }
+    $a = [int](120 + 135 * $phase)
+    $notify.Icon = New-DotIcon ([System.Drawing.Color]::FromArgb($a, 249, 115, 22))
+    $notify.Text = 'standby-cua: approval requested - click to review'
+  }
+})
+$breathTimer.Start()
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 3000
 $update = {

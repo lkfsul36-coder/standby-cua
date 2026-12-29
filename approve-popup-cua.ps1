@@ -1,8 +1,10 @@
-# Approval request popup: shows agent name + purpose (Q27), duration choice
-# 30m / 2h (default) / 8h / forever (Q22/Q37), default No (Enter/Esc/ignore = No).
-# Reads approval-request.json written by cua-server.ps1 session_request.
-# GUI language follows Windows UI culture (EN/ZH, Q41). Black/white theme.
-param([int]$TimeoutMinutes = 5)
+# Approval request popup - game friend-invite style (v0.2.3).
+# Rounded card slides/fades in from bottom-right with ease-out, orange accent,
+# agent avatar + name + purpose, Guide/Control segmented choice, duration
+# pills, Accept/Decline pills, countdown bar, sound. Multiple requests stack
+# upward (slot file). Default No: Decline focused, Enter/Esc/timeout = No,
+# Accept is never the default button. GUI language follows Windows (EN/ZH).
+param([int]$TimeoutSeconds = 90)
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
 $zh = [System.Globalization.CultureInfo]::CurrentUICulture.Name -like 'zh*'
@@ -11,19 +13,50 @@ $reqFile = Join-Path $PSScriptRoot 'approval-request.json'
 $agentsFile = Join-Path $PSScriptRoot 'agents.json'
 $queueFile = Join-Path $PSScriptRoot 'queue.json'
 $approveFile = Join-Path $PSScriptRoot 'approved-until-cua.txt'
+$slotsFile = Join-Path $PSScriptRoot 'approval-slots.json'
 $req = $null
 if (Test-Path $reqFile) { try { $req = Get-Content $reqFile -Raw | ConvertFrom-Json } catch {} }
 $agentName = if ($req -and $req.agentName) { [string]$req.agentName } else { 'agent' }
 $purpose = if ($req -and $req.purpose) { [string]$req.purpose } else { L 'see and control this PC' '查看並控制這台電腦' }
-$script:done = $false
-function New-DotIcon([System.Drawing.Color]$color) {
-  $bmp = New-Object System.Drawing.Bitmap 16,16
-  $g = [System.Drawing.Graphics]::FromImage($bmp)
-  $brush = New-Object System.Drawing.SolidBrush $color
-  $g.FillEllipse($brush, 1, 1, 14, 14); $g.Dispose(); $brush.Dispose()
-  return [System.Drawing.Icon]::FromHandle($bmp.GetHicon())
+$orange = [System.Drawing.Color]::FromArgb(249,115,22)
+$guideBlue = [System.Drawing.Color]::FromArgb(37,99,235)
+# auto dark/light (Windows AppsUseLightTheme) + frosted translucency
+$lightTheme = $true
+try { $lightTheme = ((Get-ItemPropertyValue 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' 'AppsUseLightTheme' -ErrorAction Stop) -eq 1) } catch {}
+$cardBg = if ($lightTheme) { [System.Drawing.Color]::White } else { [System.Drawing.Color]::FromArgb(17,24,39) }
+$dark = if ($lightTheme) { [System.Drawing.Color]::FromArgb(17,24,39) } else { [System.Drawing.Color]::White }
+$muted = [System.Drawing.Color]::FromArgb(107,114,128)
+$chipBg = if ($lightTheme) { $chipBg } else { [System.Drawing.Color]::FromArgb(31,41,55) }
+# Reduce animations: settings config.json, else OS client-area animation off
+$script:reduceAnim = $false
+try { $cfg = Get-Content (Join-Path $PSScriptRoot 'config.json') -Raw | ConvertFrom-Json; if ($null -ne $cfg.reduceAnimations) { $script:reduceAnim = [bool]$cfg.reduceAnimations } } catch {}
+if (-not $script:reduceAnim) {
+  try {
+    Add-Type -Namespace CuaAnim -Name Native -MemberDefinition '[DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a,uint b,ref bool v,uint f);'
+    $animOn = $true; [void][CuaAnim.Native]::SystemParametersInfo(0x1042,0,[ref]$animOn,0)
+    if (-not $animOn) { $script:reduceAnim = $true }
+  } catch {}
 }
-function Save-Approval([string]$mode,[int]$minutes,[string]$agentMode='control') {
+$script:result = 'decline'; $script:mode = 'guide'; $script:mins = 120; $script:forever = $false
+
+# --- stacking: claim a slot so simultaneous invites stack upward ---
+$script:slot = 0
+try {
+  $slots = @(); if (Test-Path $slotsFile) { $slots = @(Get-Content $slotsFile -Raw | ConvertFrom-Json) }
+  $slots = @($slots | Where-Object { $_ -and (Get-Process -Id $_.pid -ErrorAction SilentlyContinue) })
+  $used = @($slots | ForEach-Object { [int]$_.slot })
+  while ($used -contains $script:slot) { $script:slot++ }
+  $slots += [pscustomobject]@{ pid = $PID; slot = $script:slot }
+  ($slots | ConvertTo-Json -Depth 3) | Set-Content $slotsFile -Encoding utf8
+} catch {}
+function Release-Slot {
+  try {
+    $slots = @(Get-Content $slotsFile -Raw | ConvertFrom-Json | Where-Object { $_.pid -ne $PID })
+    ($slots | ConvertTo-Json -Depth 3) | Set-Content $slotsFile -Encoding utf8
+  } catch {}
+}
+
+function Save-Approval([string]$mode,[int]$minutes,[string]$agentMode='guide') {
   if ($req -and $req.agentId -and $req.agentId -ne 'legacy' -and (Test-Path $agentsFile)) {
     $agents = @(Get-Content $agentsFile -Raw | ConvertFrom-Json)
     foreach ($ag in $agents) { if ($ag.id -eq $req.agentId) {
@@ -41,7 +74,6 @@ function Save-Approval([string]$mode,[int]$minutes,[string]$agentMode='control')
     Set-Content -Path $approveFile -Value $until -Encoding ascii
   }
 }
-
 function Set-RoundedRegion($ctrl,[int]$radius) {
   if ($ctrl.Width -le 0 -or $ctrl.Height -le 0) { return }
   $path = New-Object System.Drawing.Drawing2D.GraphicsPath; $d = $radius * 2
@@ -49,100 +81,173 @@ function Set-RoundedRegion($ctrl,[int]$radius) {
   $path.AddArc($ctrl.Width-$d,$ctrl.Height-$d,$d,$d,0,90); $path.AddArc(0,$ctrl.Height-$d,$d,$d,90,90)
   $path.CloseFigure(); $ctrl.Region = New-Object System.Drawing.Region $path
 }
-function Style-Pill($b,[bool]$primary) {
-  $b.FlatStyle='Flat'; $b.FlatAppearance.BorderSize=0; $b.Cursor='Hand'
+function New-Pill($text,$x,$y,$w,$h) {
+  $b = New-Object System.Windows.Forms.Button
+  $b.Text = $text; $b.Size = New-Object System.Drawing.Size $w,$h
+  $b.Location = New-Object System.Drawing.Point $x,$y
+  $b.FlatStyle = 'Flat'; $b.FlatAppearance.BorderSize = 0; $b.Cursor = 'Hand'
   $b.Font = New-Object System.Drawing.Font 'Segoe UI Semibold', 10
-  if ($primary) { $b.BackColor=[System.Drawing.Color]::FromArgb(249,115,22); $b.ForeColor=[System.Drawing.Color]::White }
-  else { $b.BackColor=[System.Drawing.Color]::FromArgb(31,41,55); $b.ForeColor=[System.Drawing.Color]::White }
   $b.Add_Resize({ Set-RoundedRegion $b ([int]($b.Height/2)) }.GetNewClosure())
+  return $b
 }
-function Show-ApprovalDialog {
-  if ($script:done) { return }
-  $form = New-Object System.Windows.Forms.Form
-  $form.Text = 'standby-cua'
-  $form.ClientSize = New-Object System.Drawing.Size 420, 380
-  $form.FormBorderStyle = 'FixedDialog'; $form.MaximizeBox = $false; $form.MinimizeBox = $false
-  $form.StartPosition = 'CenterScreen'; $form.TopMost = $true
-  $form.Font = New-Object System.Drawing.Font 'Segoe UI', 10
-  $label = New-Object System.Windows.Forms.Label
-  $label.Text = (L "$agentName wants to: $purpose`n`nAllow? You can change or revoke this later in settings." "$agentName 想：$purpose`n`n批准嗎？之後可在設定更改或撤銷。")
-  $label.Size = New-Object System.Drawing.Size 380, 90
-  $label.Location = New-Object System.Drawing.Point 20, 16
-  $form.Controls.Add($label)
-  $options = @(
-    @{ text=(L '30 minutes' '30 分鐘'); mode='duration'; mins=30 },
-    @{ text=(L '2 hours (default)' '2 小時（預設）'); mode='duration'; mins=120 },
-    @{ text=(L '8 hours' '8 小時'); mode='duration'; mins=480 },
-    @{ text=(L 'Forever (until I revoke in settings)' '永遠（直到我在設定撤銷）'); mode='forever'; mins=0 }
-  )
-  $modeRadios = @()
-  foreach ($mo in @(@{text=(L 'Guide only - AI points, I click (no click/type/shell)' '只引導 - AI 指住，我自己按'); val='guide'},
-                    @{text=(L 'Control - full desktop' '控制 - 完整桌面'); val='control'})) {
-    $mr = New-Object System.Windows.Forms.RadioButton
-    $mr.Text = $mo.text; $mr.Tag = $mo.val; $mr.AutoSize = $true
-    $mr.Location = New-Object System.Drawing.Point 24, (112 + $modeRadios.Count * 28)
-    $form.Controls.Add($mr); $modeRadios += $mr
-  }
-  $radios = @(); $y = 176
-  foreach ($o in $options) {
-    $r = New-Object System.Windows.Forms.RadioButton
-    $r.Text = $o.text; $r.Tag = $o; $r.AutoSize = $true
-    $r.Location = New-Object System.Drawing.Point 24, $y
-    if ($o.mins -eq 120) { $r.Checked = $true }
-    $form.Controls.Add($r); $radios += $r; $y += 28
-  }
-  $yes = New-Object System.Windows.Forms.Button
-  $yes.Text = L 'Yes, allow' '批准'
-  $yes.Size = New-Object System.Drawing.Size 140, 40
-  $yes.Location = New-Object System.Drawing.Point 70, 320
-  $yes.FlatStyle = 'Flat'; $yes.FlatAppearance.BorderSize = 0
-  $yes.BackColor = [System.Drawing.Color]::Black; $yes.ForeColor = [System.Drawing.Color]::White
-  $yes.Font = New-Object System.Drawing.Font 'Segoe UI Semibold', 10
-  $yes.DialogResult = [System.Windows.Forms.DialogResult]::Yes
-  $form.Controls.Add($yes)
-  $no = New-Object System.Windows.Forms.Button
-  $no.Text = L 'No' '拒絕'
-  $no.Size = New-Object System.Drawing.Size 140, 40
-  $no.Location = New-Object System.Drawing.Point 222, 320
-  $no.FlatStyle = 'Flat'; $no.FlatAppearance.BorderSize = 0
-  $no.Font = New-Object System.Drawing.Font 'Segoe UI Semibold', 10
-  $no.DialogResult = [System.Windows.Forms.DialogResult]::No
-  $form.Controls.Add($no)
-  Style-Pill $yes $true; Style-Pill $no $false
-  $form.Opacity=0; $form.Add_Shown({ Set-RoundedRegion $form 18; $form.Opacity=1 })
-  $form.AcceptButton = $no; $form.CancelButton = $no
-  $form.Add_Shown({ $no.Focus() })
-  $r = $form.ShowDialog()
-  if ($r -eq [System.Windows.Forms.DialogResult]::Yes) {
-    $sel = $radios | Where-Object { $_.Checked } | Select-Object -First 1
-    $msel = $modeRadios | Where-Object { $_.Checked } | Select-Object -First 1
-    if (-not $msel) { return }
-    Save-Approval $sel.Tag.mode $sel.Tag.mins $msel.Tag
-  }
-  $script:done = $true
-  [System.Windows.Forms.Application]::Exit()
+
+$form = New-Object System.Windows.Forms.Form
+$form.Text = 'standby-cua'; $form.ClientSize = New-Object System.Drawing.Size 400, 300
+$form.FormBorderStyle = 'None'; $form.ShowInTaskbar = $false; $form.TopMost = $true
+$form.BackColor = $cardBg
+$form.Font = New-Object System.Drawing.Font 'Segoe UI', 10
+$wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+$targetX = $wa.Right - $form.Width - 16
+$targetY = $wa.Bottom - $form.Height - 16 - ($script:slot * ($form.Height + 12))
+$form.StartPosition = 'Manual'
+$form.Location = New-Object System.Drawing.Point ($wa.Right + 20), $targetY
+$form.Opacity = 0
+
+# orange accent bar
+$bar = New-Object System.Windows.Forms.Panel
+$bar.Size = New-Object System.Drawing.Size 400, 6; $bar.Location = New-Object System.Drawing.Point 0,0
+$bar.BackColor = $orange; $form.Controls.Add($bar)
+# avatar: logo if present, else orange circle with initial
+$avatar = New-Object System.Windows.Forms.PictureBox
+$avatar.Size = New-Object System.Drawing.Size 56,56; $avatar.Location = New-Object System.Drawing.Point 20,22
+$avatar.SizeMode = 'Zoom'
+$logoPath = Join-Path $PSScriptRoot 'assets\logo.png'
+if (Test-Path $logoPath) { try { $avatar.Image = [System.Drawing.Image]::FromFile($logoPath) } catch {} }
+if (-not $avatar.Image) {
+  $bmp = New-Object System.Drawing.Bitmap 112,112; $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.SmoothingMode = 'AntiAlias'
+  $g.FillEllipse((New-Object System.Drawing.SolidBrush $orange), 2,2,108,108)
+  $initial = $agentName.Substring(0,1).ToUpper()
+  $f = New-Object System.Drawing.Font 'Segoe UI Semibold', 44
+  $sf = New-Object System.Drawing.StringFormat; $sf.Alignment='Center'; $sf.LineAlignment='Center'
+  $g.DrawString($initial, $f, [System.Drawing.Brushes]::White, (New-Object System.Drawing.RectangleF 0,0,112,112), $sf)
+  $g.Dispose(); $avatar.Image = $bmp
 }
-$notify = New-Object System.Windows.Forms.NotifyIcon
-$notify.Icon = New-DotIcon ([System.Drawing.Color]::Black)
-$notify.Text = L 'standby-cua: approval requested - click to review' 'standby-cua：有批准請求，點擊查看'
-$notify.Visible = $true
-$menu = New-Object System.Windows.Forms.ContextMenuStrip
-$review = $menu.Items.Add((L 'Review approval request...' '查看批准請求...'))
-$review.Add_Click({ Show-ApprovalDialog })
-$dismiss = $menu.Items.Add((L 'Dismiss (No)' '忽略（拒絕）'))
-$dismiss.Add_Click({ $script:done = $true; [System.Windows.Forms.Application]::Exit() })
-$notify.ContextMenuStrip = $menu
-$notify.Add_BalloonTipClicked({ Show-ApprovalDialog })
-$notify.Add_MouseClick({ param($sender,$e) if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Left) { Show-ApprovalDialog } })
-try { [System.Media.SystemSounds]::Exclamation.Play() } catch {}
-$notify.ShowBalloonTip(15000, 'standby-cua',
-  (L "$agentName wants: $purpose. Click to review. No answer = No." "$agentName 想：$purpose。點擊查看，不回應＝拒絕。"),
-  [System.Windows.Forms.ToolTipIcon]::Warning)
-$deadline = (Get-Date).AddMinutes($TimeoutMinutes)
-$timer = New-Object System.Windows.Forms.Timer
-$timer.Interval = 5000
-$timer.Add_Tick({ if (-not $script:done -and (Get-Date) -gt $deadline) { $script:done = $true; [System.Windows.Forms.Application]::Exit() } })
-$timer.Start()
-[System.Windows.Forms.Application]::Run()
-$timer.Stop(); $notify.Visible = $false; $notify.Dispose()
+$ring = New-Object System.Windows.Forms.Panel
+$ring.Size = New-Object System.Drawing.Size 64,64; $ring.Location = New-Object System.Drawing.Point 16,18
+$ring.BackColor = $guideBlue
+$ring.Add_Resize({ Set-RoundedRegion $ring 32 }.GetNewClosure())
+$form.Controls.Add($ring); $form.Controls.Add($avatar); $avatar.BringToFront()
+$title = New-Object System.Windows.Forms.Label
+$title.Text = L "$agentName wants to connect" "$agentName 想連接"
+$title.Font = New-Object System.Drawing.Font 'Segoe UI Semibold', 14
+$title.ForeColor = $dark; $title.AutoSize = $true
+$title.Location = New-Object System.Drawing.Point 90, 24; $form.Controls.Add($title)
+$sub = New-Object System.Windows.Forms.Label
+$sub.Text = $purpose; $sub.ForeColor = $muted; $sub.AutoSize = $false
+$sub.Size = New-Object System.Drawing.Size 290, 44
+$sub.Location = New-Object System.Drawing.Point 90, 54; $form.Controls.Add($sub)
+
+# mode segmented pills (Guide default = safer)
+$modeBtns = @{}
+$guideBtn = New-Pill (L 'Guide - AI points, I click' '引導 - AI 指住，我按') 20 112 180 38
+$controlBtn = New-Pill (L 'Control - full desktop' '控制 - 完整桌面') 208 112 172 38
+$modeBtns['guide'] = $guideBtn; $modeBtns['control'] = $controlBtn
+function Paint-Modes {
+  $ring.BackColor = if ($script:mode -eq 'guide') { $guideBlue } else { $orange }
+  foreach ($k in $modeBtns.Keys) {
+    if ($k -eq $script:mode) { $modeBtns[$k].BackColor = $orange; $modeBtns[$k].ForeColor = [System.Drawing.Color]::White }
+    else { $modeBtns[$k].BackColor = $chipBg; $modeBtns[$k].ForeColor = $dark }
+  }
+}
+$guideBtn.Add_Click({ $script:mode = 'guide'; Paint-Modes })
+$controlBtn.Add_Click({ $script:mode = 'control'; Paint-Modes })
+$form.Controls.Add($guideBtn); $form.Controls.Add($controlBtn); Paint-Modes
+
+# duration pills
+$durBtns = @()
+$durations = @(@{t='30m';m=30}, @{t='2h';m=120}, @{t='8h';m=480}, @{t=(L 'Forever' '永久');m=0})
+$x = 20
+foreach ($d in $durations) {
+  $b = New-Pill $d.t $x 162 86 34; $b.Tag = $d.m; $x += 94
+  $b.Add_Click({ $script:mins = [int]$this.Tag; $script:forever = ($script:mins -eq 0); Paint-Durations }.GetNewClosure())
+  $form.Controls.Add($b); $durBtns += $b
+}
+function Paint-Durations {
+  foreach ($b in $durBtns) {
+    $sel = ([int]$b.Tag -eq $script:mins)
+    if ($sel) { $b.BackColor = $dark; $b.ForeColor = [System.Drawing.Color]::White }
+    else { $b.BackColor = $chipBg; $b.ForeColor = $dark }
+  }
+}
+Paint-Durations
+
+$decline = New-Pill (L 'Decline' '拒絕') 20 216 176 46
+$decline.BackColor = $chipBg; $decline.ForeColor = $dark
+$accept = New-Pill (L 'Accept' '接受') 204 216 176 46
+$accept.BackColor = $orange; $accept.ForeColor = [System.Drawing.Color]::White
+$form.Controls.Add($decline); $form.Controls.Add($accept)
+$form.AcceptButton = $decline; $form.CancelButton = $decline
+
+# countdown bar
+$countBg = New-Object System.Windows.Forms.Panel
+$countBg.Size = New-Object System.Drawing.Size 360, 5; $countBg.Location = New-Object System.Drawing.Point 20, 278
+$countBg.BackColor = [System.Drawing.Color]::FromArgb(229,231,235); $form.Controls.Add($countBg)
+$countFill = New-Object System.Windows.Forms.Panel
+$countFill.Size = New-Object System.Drawing.Size 360, 5; $countFill.Location = New-Object System.Drawing.Point 0,0
+$countFill.BackColor = $orange; $countBg.Controls.Add($countFill)
+$script:countLeft = $TimeoutSeconds
+$cring = New-Object System.Windows.Forms.Panel
+$cring.Size = New-Object System.Drawing.Size 44,44; $cring.Location = New-Object System.Drawing.Point 336, 206
+$cring.BackColor = $cardBg
+$cring.Add_Paint({
+  $g = $_.Graphics; $g.SmoothingMode = 'AntiAlias'
+  $bgPen = New-Object System.Drawing.Pen $chipBg, 4; $g.DrawEllipse($bgPen, 3,3,36,36); $bgPen.Dispose()
+  $pen = New-Object System.Drawing.Pen $orange, 4
+  $g.DrawArc($pen, 3,3,36,36, -90, [single](-360 * $script:countLeft / $TimeoutSeconds)); $pen.Dispose()
+  $f = New-Object System.Drawing.Font 'Segoe UI Semibold', 9
+  $sf = New-Object System.Drawing.StringFormat; $sf.Alignment='Center'; $sf.LineAlignment='Center'
+  $brush = New-Object System.Drawing.SolidBrush $dark
+  $g.DrawString([string][int]$script:countLeft, $f, $brush, (New-Object System.Drawing.RectangleF 0,0,44,44), $sf)
+  $f.Dispose(); $brush.Dispose()
+}.GetNewClosure())
+$form.Controls.Add($cring); $cring.BringToFront()
+
+$script:closing = $false; $script:t0 = Get-Date
+function Start-Close([string]$res) {
+  if ($script:closing) { return }; $script:closing = $true; $script:result = $res
+  if ($script:reduceAnim) { $form.Close(); return }
+  $out = New-Object System.Windows.Forms.Timer; $out.Interval = 15; $script:step = 0
+  $out.Add_Tick({
+    $script:step++; $p = [Math]::Min(1, $script:step / 14)
+    $form.Left = $targetX + [int](($wa.Right + 20 - $targetX) * $p * $p)
+    $form.Opacity = 1 - $p
+    if ($p -ge 1) { $out.Stop(); $form.Close() }
+  }.GetNewClosure())
+  $out.Start()
+}
+$accept.Add_Click({ Start-Close 'accept' })
+$decline.Add_Click({ Start-Close 'decline' })
+$form.Add_KeyDown({ if ($_.KeyCode -eq 'Escape') { Start-Close 'decline' } })
+
+# slide/fade in, ease-out cubic; countdown tick
+$anim = New-Object System.Windows.Forms.Timer; $anim.Interval = 15; $script:frame = 0
+$startX = $wa.Right + 20
+$anim.Add_Tick({
+  $script:frame++; $p = [Math]::Min(1, $script:frame / 26)
+  $ease = 1 - [Math]::Pow(1 - $p, 3)
+  $form.Left = $startX + [int](($targetX - $startX) * $ease)
+  $form.Opacity = 0.96 * $ease
+  if ($p -ge 1) { $anim.Stop() }
+}.GetNewClosure())
+$count = New-Object System.Windows.Forms.Timer; $count.Interval = 200
+$count.Add_Tick({
+  $left = $TimeoutSeconds - ((Get-Date) - $script:t0).TotalSeconds
+  if ($left -le 0) { $count.Stop(); Start-Close 'decline'; return }
+  $countFill.Width = [int](360 * $left / $TimeoutSeconds)
+  $script:countLeft = $left; $cring.Invalidate()
+}.GetNewClosure())
+$form.Add_Shown({
+  Set-RoundedRegion $form 22
+  foreach ($b in @($guideBtn,$controlBtn,$decline,$accept) + $durBtns) { Set-RoundedRegion $b ([int]($b.Height/2)) }
+  try { [System.Media.SystemSounds]::Exclamation.Play() } catch {}
+  $decline.Focus(); $count.Start()
+  if ($script:reduceAnim) { $form.Left = $targetX; $form.Opacity = 0.96 } else { $anim.Start() }
+})
+[void]$form.ShowDialog()
+$count.Stop(); $anim.Stop(); Release-Slot
+if ($script:result -eq 'accept') {
+  if ($script:forever) { Save-Approval 'forever' 0 $script:mode }
+  else { Save-Approval 'duration' $script:mins $script:mode }
+}
 Remove-Item $reqFile -Force -ErrorAction SilentlyContinue

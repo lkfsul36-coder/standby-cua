@@ -1,6 +1,21 @@
 # Changelog
 
-## 0.2.2
+## 0.2.3
+- Game friend-invite approval popup: rounded card slides/fades in from
+  bottom-right (ease-out), avatar with mode colour ring (Guide blue /
+  Control orange / locked grey), agent name + purpose, Guide/Control and
+  duration pills, Accept/Decline pills, countdown ring + bar with
+  auto-decline on timeout, sound, multiple requests stack upward.
+  Default No (Decline focused, Enter/Esc/timeout = No). Windows WinForms;
+  Linux/macOS tkinter card with native-dialog fallback.
+- Top floating pill while controlling: agent + remaining time + one-click
+  Lock. Guide target breathing halo + completion check animation.
+  Tray breathing orange dot while approval is pending.
+- Auto dark/light + frosted translucent cards where the platform allows.
+- Settings > General > Reduce animations toggle (default animations on;
+  OS reduce-motion respected when unset): instant popup, static halo/dot.
+
+## 0.2.3
 - Smoother/rounder UI: pill buttons, rounded windows/step card, fade-in, hover, orange accent (black-white theme kept), smoothed AI cursor, ease-out ghost-cursor glide.
 - Two separate modes per agent: Guide only (AI points, owner clicks; click/type/shell-write blocked) vs Control (full), chosen in approval popup, GUI toggle, session_status.mode.
 - Promotion/registry engineering: `glama.json`, stdio bridge

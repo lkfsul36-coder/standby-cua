@@ -26,7 +26,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "0.2.2"
+VERSION = "0.2.3"
 IS_MAC = platform.system() == "Darwin"
 PORT = int(os.environ.get("CUA_PORT", "18766"))
 BIND = os.environ.get("CUA_BIND", "127.0.0.1")
@@ -362,9 +362,149 @@ def clipboard_set(text):
            "xsel": ["xsel", "--clipboard", "--input"]}[tool]
     run(cmd, input_text=text)
 
+ORANGE_HEX = "#f97316"; GUIDE_BLUE = "#2563eb"; LOCKED_GREY = "#9ca3af"
+def reduce_animations():
+    """Settings > General > Reduce animations (config.json), else OS
+    reduce-motion where exposed. Default: animations on."""
+    try:
+        cfg = read_json("config.json", {})
+        if isinstance(cfg, dict) and "reduceAnimations" in cfg:
+            return bool(cfg["reduceAnimations"])
+    except Exception: pass
+    try:
+        if IS_MAC:
+            return "1" in run(["defaults","read","com.apple.universalaccess","reduceMotion"]).stdout
+        out = run(["gsettings","get","org.gnome.desktop.interface","enable-animations"]).stdout
+        if "false" in out: return True
+    except Exception: pass
+    return False
+
+def is_dark():
+    """Auto dark/light where the platform exposes it; default dark card."""
+    try:
+        if IS_MAC:
+            return "Dark" in run(["defaults","read","-g","AppleInterfaceStyle"]).stdout
+        out = run(["gsettings","get","org.gnome.desktop.interface","color-scheme"]).stdout
+        if "dark" in out: return True
+        if "light" in out: return False
+    except Exception: pass
+    return True
+
+def tk_approval(agent, purpose, timeout=90):
+    """Game friend-invite style card: slides/fades in bottom-right, avatar
+    with mode colour ring (Guide blue / Control orange), Accept/Decline
+    pills, countdown ring, auto-decline on timeout. Default No.
+    Returns (choice, mode) or None to fall back to native dialogs."""
+    try:
+        import tkinter as tk
+        if not IS_MAC and not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+            return None
+    except Exception:
+        return None
+    dark = is_dark(); bg = "#111827" if dark else "#ffffff"
+    fg = "white" if dark else "#111827"; sub = "#9ca3af" if dark else "#6b7280"
+    chip = "#1f2937" if dark else "#f3f4f6"
+    result = [None, "guide"]; mins = [120]
+    try:
+        root = tk.Tk()
+    except Exception:
+        return None
+    root.overrideredirect(True); root.attributes("-topmost", True)
+    try: root.attributes("-alpha", 0.0)
+    except Exception: pass
+    root.configure(bg=bg)
+    W,H = 400,300; sw,sh = root.winfo_screenwidth(), root.winfo_screenheight()
+    # stack above other pending invites
+    slot = 0
+    try:
+        slots = read_json("approval-slots.json", [])
+        slots = [x for x in slots if x.get("pid") != os.getpid()]
+        used = {x.get("slot") for x in slots}
+        while slot in used: slot += 1
+        slots.append({"pid": os.getpid(), "slot": slot}); write_json("approval-slots.json", slots)
+    except Exception: pass
+    tx, ty = sw-W-16, sh-H-16-slot*(H+12)
+    root.geometry(f"{W}x{H}{sw+20:+d}{ty:+d}")
+    tk.Frame(root, bg=ORANGE_HEX, height=6).pack(fill="x")
+    top = tk.Frame(root, bg=bg); top.pack(fill="x", padx=20, pady=(14,4))
+    ring = tk.Canvas(top, width=60, height=60, bg=bg, highlightthickness=0); ring.pack(side="left")
+    def draw_avatar():
+        ring.delete("all"); c = GUIDE_BLUE if result[1]=="guide" else ORANGE_HEX
+        ring.create_oval(3,3,57,57, outline=c, width=4)
+        ring.create_oval(9,9,51,51, fill=c, outline="")
+        ring.create_text(30,30, text=(agent["name"][:1] or "A").upper(), fill="white", font=("TkDefaultFont",20,"bold"))
+    draw_avatar()
+    txt = tk.Frame(top, bg=bg); txt.pack(side="left", padx=12)
+    tk.Label(txt, text=f"{agent['name']} wants to connect", bg=bg, fg=fg, font=("TkDefaultFont",14,"bold")).pack(anchor="w")
+    tk.Label(txt, text=purpose, bg=bg, fg=sub, wraplength=270, justify="left").pack(anchor="w")
+    mode_btns, dur_btns = {}, {}
+    def paint():
+        for k,b in mode_btns.items(): b.configure(bg=(GUIDE_BLUE if k=="guide" else ORANGE_HEX) if result[1]==k else chip, fg="white" if result[1]==k else fg)
+        for m,b in dur_btns.items(): b.configure(bg="#111827" if mins[0]==m else chip, fg="white" if mins[0]==m else fg)
+        draw_avatar()
+    row = tk.Frame(root, bg=bg); row.pack(fill="x", padx=20, pady=8)
+    for k,label in [("guide","Guide · AI points, I click"),("control","Control · full desktop")]:
+        b = tk.Button(row, text=label, relief="flat", bd=0, padx=10, pady=8, command=lambda k=k:(result.__setitem__(1,k),paint()))
+        b.pack(side="left", expand=True, fill="x", padx=3); mode_btns[k]=b
+    row2 = tk.Frame(root, bg=bg); row2.pack(fill="x", padx=20)
+    for m,label in [(30,"30m"),(120,"2h"),(480,"8h"),(0,"Forever")]:
+        b = tk.Button(row2, text=label, relief="flat", bd=0, padx=10, pady=7, command=lambda m=m:(mins.__setitem__(0,m),paint()))
+        b.pack(side="left", expand=True, fill="x", padx=3); dur_btns[m]=b
+    paint()
+    # countdown ring + Accept/Decline
+    bottom = tk.Frame(root, bg=bg); bottom.pack(fill="x", padx=20, pady=14)
+    cring = tk.Canvas(bottom, width=44, height=44, bg=bg, highlightthickness=0); cring.pack(side="left")
+    def close(choice):
+        result[0] = choice
+        def slide(i=0):
+            if reduce_animations(): root.destroy(); return
+            p = min(1, i/14); root.geometry(f"{W}x{H}{int(tx+(sw+20-tx)*p*p):+d}{ty:+d}")
+            try: root.attributes("-alpha", 1-p)
+            except Exception: pass
+            if p < 1: root.after(15, slide, i+1)
+            else: root.destroy()
+        slide()
+    dec = tk.Button(bottom, text="Decline", relief="flat", bd=0, padx=18, pady=12, bg=chip, fg=fg, command=lambda: close(None))
+    dec.pack(side="left", expand=True, fill="x", padx=(10,4))
+    tk.Button(bottom, text="Accept", relief="flat", bd=0, padx=18, pady=12, bg=ORANGE_HEX, fg="white",
+              command=lambda: close("forever" if mins[0]==0 else mins[0])).pack(side="left", expand=True, fill="x", padx=4)
+    root.bind("<Escape>", lambda e: close(None)); root.bind("<Return>", lambda e: close(None))
+    dec.focus_set()
+    t0 = time.time()
+    def tick():
+        left = timeout - (time.time()-t0)
+        if left <= 0: close(None); return
+        cring.delete("all"); cring.create_oval(4,4,40,40, outline=chip, width=4)
+        cring.create_arc(4,4,40,40, start=90, extent=-360*left/timeout, outline=ORANGE_HEX, width=4, style="arc")
+        cring.create_text(22,22, text=str(int(left)), fill=fg, font=("TkDefaultFont",10,"bold"))
+        root.after(200, tick)
+    if reduce_animations():
+        root.geometry(f"{W}x{H}{tx:+d}{ty:+d}")
+        try: root.attributes("-alpha", 0.96)
+        except Exception: pass
+    def slide_in(i=0):
+        if reduce_animations(): return
+        p = min(1, i/26); e = 1-(1-p)**3
+        root.geometry(f"{W}x{H}{int(sw+20+(tx-sw-20)*e):+d}{ty:+d}")
+        try: root.attributes("-alpha", 0.96*e)  # frosted-ish translucency
+        except Exception: pass
+        if p < 1: root.after(15, slide_in, i+1)
+    try: root.bell()
+    except Exception: pass
+    slide_in(); tick(); root.mainloop()
+    try:
+        slots = [x for x in read_json("approval-slots.json", []) if x.get("pid") != os.getpid()]
+        write_json("approval-slots.json", slots)
+    except Exception: pass
+    return result[0], result[1]
+
+
 def approval_dialog(agent, purpose):
     """Returns (minutes/forever/None/'pending', mode). Owner chooses
     Guide only vs Control, then duration. Default No."""
+    tk_res = tk_approval(agent, purpose)
+    if tk_res is not None:
+        return tk_res
     text = (f"standby-cua: agent '{agent['name']}' wants access.\n"
             f"Purpose: {purpose}\nGuide only = AI points, you click "
             f"(no click/type/shell). Control = full desktop.")
@@ -558,6 +698,7 @@ def run_guide_overlay():
     seq = [0]
     wins = []
     ghost_from = [None]
+    halo = [None]; checking = [False]
 
     def clear():
         for w in wins:
@@ -577,6 +718,21 @@ def run_guide_overlay():
         root.destroy()
 
     def advance():
+        if checking[0]:
+            return
+        checking[0] = True
+        # completion check animation over the target, then advance
+        try:
+            st = steps[idx[0]]
+            chk = tk.Toplevel(root); chk.overrideredirect(True); chk.attributes("-topmost", True)
+            tk.Label(chk, text="✓", fg="#16a34a", font=("TkDefaultFont", 44, "bold")).pack()
+            chk.wm_geometry(f"{st['x']+st['w']//2-24:+d}{st['y']+st['h']//2-30:+d}")
+            wins.append(chk)
+        except Exception:
+            pass
+        root.after(0 if reduce_animations() else 550, _advance_now)
+    def _advance_now():
+        checking[0] = False
         if idx[0] + 1 >= len(steps):
             idx[0] = len(steps)
             finish("done")
@@ -607,6 +763,26 @@ def run_guide_overlay():
         strip(x - t, y + h, w + 2 * t, t, color)
         strip(x - t, y, t, h, color)
         strip(x + w, y, t, h, color)
+        # breathing halo: expanding/fading outline around the target
+        halo_wins = []
+        def breathe(i=0):
+            for hw in halo_wins:
+                try: hw.destroy()
+                except Exception: pass
+            halo_wins.clear()
+            if checking[0] or idx[0] >= len(steps):
+                return
+            import math
+            pad = 12 if reduce_animations() else int(10 + 6 * (0.5 + 0.5 * math.sin(i / 6.0)))
+            for (hx, hy, hw_, hh) in [(x-pad, y-pad, w+2*pad, 3), (x-pad, y+h+pad-3, w+2*pad, 3),
+                                      (x-pad, y-pad, 3, h+2*pad), (x+w+pad-3, y-pad, 3, h+2*pad)]:
+                win = tk.Toplevel(root); win.overrideredirect(True); win.attributes("-topmost", True)
+                try: win.attributes("-alpha", 0.45 + 0.35 * (0.5 + 0.5 * math.sin(i / 6.0)))
+                except Exception: pass
+                win.configure(bg=color); win.wm_geometry(f"{max(hw_,1)}x{max(hh,1)}{hx:+d}{hy:+d}")
+                halo_wins.append(win); wins.append(win)
+            if not reduce_animations(): root.after(90, breathe, i+1)
+        breathe()
         # label above the box (below if no room)
         lab = tk.Toplevel(root)
         lab.overrideredirect(True)
@@ -669,7 +845,7 @@ def run_guide_overlay():
         cx, cy = x + w // 2, y + h // 2
         start = ghost_from[0] or (cx - 160, cy + 120)
         ghost_from[0] = (cx, cy)
-        frames = 24
+        frames = 1 if reduce_animations() else 24
         def glide(i=0):
             if ghost not in wins:
                 return
@@ -770,9 +946,22 @@ def run_control_overlay():
     pill.overrideredirect(True)
     pill.attributes("-topmost", True)
     ctl = read_json("control.json", {})
-    tk.Label(pill, text=f"● AI controlling: {ctl.get('agentName','agent')}",
+    pill.configure(bg=ORANGE)
+    pill_label = tk.Label(pill, text=f"● AI controlling: {ctl.get('agentName','agent')}",
              bg=ORANGE, fg="white", font=("TkDefaultFont", 11, "bold"),
-             padx=8, pady=2).pack()
+             padx=8, pady=2)
+    pill_label.pack(side="left")
+    def lock_now():
+        # one-click Lock: revoke every approval, overlay disappears
+        try:
+            agents = read_json("agents.json", [])
+            for a in agents: a["approvalMode"], a["approvedUntil"] = "none", None
+            write_json("agents.json", agents); write_json("queue.json", [])
+            write_json("legacy-approved.json", {})
+        except Exception: pass
+        stop_control_overlay(); root.destroy()
+    tk.Button(pill, text="Lock", command=lock_now, relief="flat", bd=0,
+              bg="#111827", fg="white", padx=12, pady=2).pack(side="left", padx=4, pady=3)
     pill.update_idletasks()
     pill.wm_geometry(f"{(sw-pill.winfo_reqwidth())//2:+d}{8:+d}")
     cursor = tk.Toplevel(root)
@@ -786,6 +975,10 @@ def run_control_overlay():
             root.destroy()
             return
         until = parse_iso(ctl.get("approvedUntil"))
+        remain = "forever" if ctl.get("forever") else (
+            f"{max(0,int((until-now()).total_seconds())//60)}m left" if until else "")
+        try: pill_label.configure(text=f"● {ctl.get('agentName','agent')} controlling · {remain}")
+        except Exception: pass
         if until and not ctl.get("forever") and until <= now():
             root.destroy()
             return
@@ -1296,6 +1489,11 @@ def main(argv):
         for a in agents():
             print(f"{a['id']}  {a['name']}  approved={approved(a)} mode={agent_mode(a)}")
         return 0
+    if argv and argv[0] == "reduce-animations":
+        cfg = read_json("config.json", {})
+        if len(argv) > 1 and argv[1] in ("on", "off"):
+            cfg["reduceAnimations"] = argv[1] == "on"; write_json("config.json", cfg)
+        print("reduceAnimations:", reduce_animations()); return
     if argv and argv[0] in ("revoke", "approve") and len(argv) > 1:
         a = find_agent(argv[1])
         if not a:

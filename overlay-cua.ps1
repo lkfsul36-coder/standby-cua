@@ -25,6 +25,9 @@ public class OverlayWin {
 }
 '@
 $Orange = [System.Drawing.Color]::FromArgb(249,115,22)
+$GuideBlue = [System.Drawing.Color]::FromArgb(37,99,235)
+$script:reduceAnim = $false
+try { $cfg = Get-Content (Join-Path $PSScriptRoot 'config.json') -Raw | ConvertFrom-Json; if ($null -ne $cfg.reduceAnimations) { $script:reduceAnim = [bool]$cfg.reduceAnimations } } catch {}
 
 function Set-RoundedRegion($ctrl,[int]$radius) {
   if ($ctrl.Width -le 0 -or $ctrl.Height -le 0) { return }
@@ -86,19 +89,51 @@ if ($Mode -eq 'control') {
              (New-Object System.Drawing.Point ($cx+16),($cy+32)),
              (New-Object System.Drawing.Point ($cx+28),($cy+27)))
     $g.FillPolygon($brush, $pts)
-    $font = New-Object System.Drawing.Font 'Segoe UI', 11, ([System.Drawing.FontStyle]::Bold)
-    $text = "AI controlling: $agentName"
-    $size = $g.MeasureString($text, $font)
-    $px = [int](($form.Width - $size.Width) / 2)
-    $pill = New-Object System.Drawing.Drawing2D.GraphicsPath; $pw=[int]$size.Width+24; $pill.AddArc($px-12,8,26,26,90,180); $pill.AddArc($px-12+$pw-26,8,26,26,270,180); $pill.CloseFigure(); $g.FillPath($brush,$pill); $pill.Dispose()
-    $g.DrawString($text, $font, [System.Drawing.Brushes]::White, $px, 11)
-    $pen2.Dispose(); $brush.Dispose(); $font.Dispose()
+    $pen2.Dispose(); $brush.Dispose()
   })
+  # top floating pill: who is controlling + remaining + one-click Lock
+  $pillForm = New-Object System.Windows.Forms.Form
+  $pillForm.FormBorderStyle='None'; $pillForm.ShowInTaskbar=$false; $pillForm.TopMost=$true
+  $pillForm.StartPosition='Manual'; $pillForm.BackColor=$Orange; $pillForm.Opacity=0.96
+  $pillForm.ClientSize = New-Object System.Drawing.Size 430, 44
+  $primary = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $pillForm.Location = New-Object System.Drawing.Point ([int]($primary.X + ($primary.Width-430)/2)), ($primary.Y + 10)
+  $pillLabel = New-Object System.Windows.Forms.Label
+  $pillLabel.ForeColor=[System.Drawing.Color]::White; $pillLabel.AutoSize=$false
+  $pillLabel.Size = New-Object System.Drawing.Size 320, 44
+  $pillLabel.Location = New-Object System.Drawing.Point 16, 0
+  $pillLabel.TextAlign = 'MiddleLeft'
+  $pillLabel.Font = New-Object System.Drawing.Font 'Segoe UI Semibold', 11
+  $pillForm.Controls.Add($pillLabel)
+  $lockBtn = New-Object System.Windows.Forms.Button
+  $lockBtn.Text='Lock'; $lockBtn.Size = New-Object System.Drawing.Size 76, 32
+  $lockBtn.Location = New-Object System.Drawing.Point 340, 6
+  $lockBtn.FlatStyle='Flat'; $lockBtn.FlatAppearance.BorderSize=0; $lockBtn.Cursor='Hand'
+  $lockBtn.BackColor=[System.Drawing.Color]::FromArgb(17,24,39); $lockBtn.ForeColor=[System.Drawing.Color]::White
+  $lockBtn.Font = New-Object System.Drawing.Font 'Segoe UI Semibold', 10
+  $lockBtn.Add_Click({
+    try {
+      $agents = @(Get-Content $agentsFile -Raw | ConvertFrom-Json)
+      foreach ($ag in $agents) { $ag.approvalMode='none'; $ag.approvedUntil=$null }
+      ($agents | ConvertTo-Json -Depth 8) | Set-Content $agentsFile -Encoding utf8
+    } catch {}
+    '[]' | Set-Content (Join-Path $PSScriptRoot 'queue.json') -Encoding utf8
+    Remove-Item (Join-Path $PSScriptRoot 'approved-until-cua.txt') -Force -ErrorAction SilentlyContinue
+    Remove-Item $controlFile -Force -ErrorAction SilentlyContinue
+    $pillForm.Close(); $form.Close()
+  })
+  $pillForm.Controls.Add($lockBtn)
+  $pillForm.Add_Shown({ Set-RoundedRegion $pillForm 22; Set-RoundedRegion $lockBtn 16 })
+  $pillForm.Show()
   $timer = New-Object System.Windows.Forms.Timer
   $timer.Interval = 50
   $timer.Add_Tick({
     $c = Read-Json $controlFile
-    if (-not $c) { $form.Close(); return }
+    if (-not $c) { $pillForm.Close(); $form.Close(); return }
+    $remain = if ($c.forever) { 'forever' } elseif ($c.approvedUntil) {
+      $mins = [int]([datetime]::Parse([string]$c.approvedUntil).ToUniversalTime() - (Get-Date).ToUniversalTime()).TotalMinutes
+      "$([Math]::Max(0,$mins))m left" } else { '' }
+    $pillLabel.Text = "$([char]0x25CF) $($c.agentName) controlling - $remain"
     if ($c.approvedUntil -and -not $c.forever) {
       try { if ([datetime]::Parse([string]$c.approvedUntil).ToUniversalTime() -le (Get-Date).ToUniversalTime()) { $form.Close(); return } } catch {}
     }
@@ -172,7 +207,13 @@ function Update-Card {
   $primary = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
   $card.Location = New-Object System.Drawing.Point ([int]($primary.X + ($primary.Width - 720) / 2)), ($primary.Y + $primary.Height - 140)
 }
+$script:checking = $false
 function Advance {
+  if ($script:checking) { return }
+  $script:checking = $true; $form.Invalidate()
+  $delay = if ($script:reduceAnim) { 0 } else { 550 }
+  Start-Sleep -Milliseconds $delay
+  $script:checking = $false
   if ($script:index + 1 -ge $steps.Count) {
     $script:index = $steps.Count
     Save-Progress 'done'
@@ -219,6 +260,18 @@ $form.Add_Paint({
   $pen = New-Object System.Drawing.Pen $color, 4
   $g.DrawRectangle($pen, $x, $y, [int]$st.w, [int]$st.h)
   $pen.Dispose()
+  # breathing halo (static outline when reduce animations)
+  $phase = if ($script:reduceAnim) { 0.5 } else { 0.5 + 0.5 * [Math]::Sin([DateTime]::Now.TimeOfDay.TotalMilliseconds / 450) }
+  $pad = [int](10 + 6 * $phase)
+  $haloColor = [System.Drawing.Color]::FromArgb([int](90 + 110 * $phase), $color)
+  $haloPen = New-Object System.Drawing.Pen $haloColor, 3
+  $g.DrawRectangle($haloPen, $x-$pad, $y-$pad, [int]$st.w+2*$pad, [int]$st.h+2*$pad)
+  $haloPen.Dispose()
+  if ($script:checking) {
+    $cf = New-Object System.Drawing.Font 'Segoe UI', 44, ([System.Drawing.FontStyle]::Bold)
+    $g.DrawString([string][char]0x2713, $cf, (New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(22,163,74))), ($x + [int]($st.w/2) - 24), ($y + [int]($st.h/2) - 32))
+    $cf.Dispose()
+  }
   # label above the box
   $font = New-Object System.Drawing.Font 'Segoe UI', 13, ([System.Drawing.FontStyle]::Bold)
   $text = "$($script:index+1). $($st.label)"
@@ -249,7 +302,9 @@ $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 40
 $timer.Add_Tick({
   if ($script:index -ge $steps.Count) { return }
-  if ($script:ghostFrame -lt 24) { $script:ghostFrame++; $form.Invalidate() }
+  if ($script:reduceAnim) { $script:ghostFrame = 24 }
+  if ($script:ghostFrame -lt 24) { $script:ghostFrame++ }
+  if (-not $script:reduceAnim) { $form.Invalidate() }
   # agent commands (guide_next / guide_close)
   $cmd = Read-Json $commandFile
   if ($cmd -and $cmd.id -eq $guide.id -and [int]$cmd.seq -gt $script:seq) {

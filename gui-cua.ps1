@@ -186,7 +186,26 @@ NAMED TUNNEL + ACCESS（穩定，推薦）：
   $f.Controls.Add($dash)
   $close = New-Object System.Windows.Forms.Button
   $close.Text=L 'Close' '關閉'; $close.Size=New-Object System.Drawing.Size 140,40
-  $close.Location=New-Object System.Drawing.Point 250,492; Style-Button $close $false
+  # General: Reduce animations (default off = animations on; OS reduce-motion respected when unset)
+  $genLbl = New-Object System.Windows.Forms.Label
+  $genLbl.Text=L 'General:' '一般：'; $genLbl.AutoSize=$true
+  $genLbl.Location=New-Object System.Drawing.Point 20,486; $genLbl.ForeColor=C (Pal).text; $genLbl.BackColor=C (Pal).bg
+  $f.Controls.Add($genLbl)
+  $reduce = New-Object System.Windows.Forms.CheckBox
+  $reduce.Text=L 'Reduce animations' '減少動畫'; $reduce.AutoSize=$true
+  $reduce.Location=New-Object System.Drawing.Point 110,484
+  $reduce.ForeColor=C (Pal).text; $reduce.BackColor=C (Pal).bg
+  $configFile = Join-Path $PSScriptRoot 'config.json'
+  $cfg = Read-Json $configFile $null
+  $reduce.Checked = [bool]$cfg.reduceAnimations
+  $reduce.Add_CheckedChanged({
+    $c = Read-Json $configFile ([pscustomobject]@{})
+    if (-not $c) { $c = [pscustomobject]@{} }
+    $c | Add-Member -NotePropertyName reduceAnimations -NotePropertyValue $reduce.Checked -Force
+    Write-Json $configFile $c
+  }.GetNewClosure())
+  $f.Controls.Add($reduce)
+  $close.Location=New-Object System.Drawing.Point 250,540; Style-Button $close $false
   $close.DialogResult=[System.Windows.Forms.DialogResult]::OK
   $f.Controls.Add($close)
   [void]$f.ShowDialog()
@@ -197,7 +216,7 @@ function Show-Settings {
   $f = New-Object System.Windows.Forms.Form
   Set-FormIcon $f; Enable-SmoothForm $f
   $f.Text = L 'Settings - agents, queue, clipboard' '設定 - agents、排隊、剪貼簿'
-  $f.ClientSize = New-Object System.Drawing.Size 640, 560
+  $f.ClientSize = New-Object System.Drawing.Size 640, 620
   $f.FormBorderStyle='FixedDialog'; $f.MaximizeBox=$false; $f.StartPosition='CenterScreen'
   $f.BackColor = C (Pal).bg
   $list = New-Object System.Windows.Forms.ListBox
@@ -308,7 +327,26 @@ function Show-Settings {
   $f.Controls.Add($clip)
   $close = New-Object System.Windows.Forms.Button
   $close.Text=L 'Close' '關閉'; $close.Size=New-Object System.Drawing.Size 140,40
-  $close.Location=New-Object System.Drawing.Point 250,492; Style-Button $close $false
+  # General: Reduce animations (default off = animations on; OS reduce-motion respected when unset)
+  $genLbl = New-Object System.Windows.Forms.Label
+  $genLbl.Text=L 'General:' '一般：'; $genLbl.AutoSize=$true
+  $genLbl.Location=New-Object System.Drawing.Point 20,486; $genLbl.ForeColor=C (Pal).text; $genLbl.BackColor=C (Pal).bg
+  $f.Controls.Add($genLbl)
+  $reduce = New-Object System.Windows.Forms.CheckBox
+  $reduce.Text=L 'Reduce animations' '減少動畫'; $reduce.AutoSize=$true
+  $reduce.Location=New-Object System.Drawing.Point 110,484
+  $reduce.ForeColor=C (Pal).text; $reduce.BackColor=C (Pal).bg
+  $configFile = Join-Path $PSScriptRoot 'config.json'
+  $cfg = Read-Json $configFile $null
+  $reduce.Checked = [bool]$cfg.reduceAnimations
+  $reduce.Add_CheckedChanged({
+    $c = Read-Json $configFile ([pscustomobject]@{})
+    if (-not $c) { $c = [pscustomobject]@{} }
+    $c | Add-Member -NotePropertyName reduceAnimations -NotePropertyValue $reduce.Checked -Force
+    Write-Json $configFile $c
+  }.GetNewClosure())
+  $f.Controls.Add($reduce)
+  $close.Location=New-Object System.Drawing.Point 250,540; Style-Button $close $false
   $close.DialogResult=[System.Windows.Forms.DialogResult]::OK
   $f.Controls.Add($close)
   [void]$f.ShowDialog()
