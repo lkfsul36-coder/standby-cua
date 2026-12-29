@@ -65,7 +65,7 @@ fn read_json(name: &str, def: Value) -> Value {
 }
 fn write_json(name: &str, v: &Value) {
     let _ = fs::create_dir_all(home());
-    let p = home().join(name); let tmp = p.with_extension("tmp");
+    let p = home().join(name); let tmp = p.with_extension(format!("tmp{}", std::process::id())); // unique tmp: GUI+server write same files, shared tmp raced the rename
     if fs::write(&tmp, serde_json::to_string_pretty(v).unwrap_or_default()).is_ok() { let _ = fs::rename(&tmp, &p); }
 }
 fn agents() -> Vec<Value> { read_json("agents.json", json!([])).as_array().cloned().unwrap_or_default() }
@@ -476,7 +476,10 @@ fn call_tool(name: &str, a: &Value, agent: &Value) -> Result<Value, String> {
     if mode_of(agent) == "guide" && !GUIDE_ALLOWED.contains(&name) {
         return Err(format!("GUIDE MODE: this agent is Guide only (AI points, owner clicks); {name} is blocked. Owner can switch it to Control mode in settings/GUI."));
     }
-    if !FREE.contains(&name) { // orange frame/cursor overlay state
+    // Orange frame/cursor overlay: show for the whole approval, not only
+    // during tool calls. Any approved call (incl. session_status polling)
+    // re-asserts it, so a buried/killed overlay revives within one poll.
+    if approved(agent) && name != "session_revoke" {
         write_json("control.json", &json!({"active": true, "agent": agent["name"], "mode": mode_of(agent), "since": iso(now_s())}));
         #[cfg(target_os = "windows")] win::ensure_overlay();
     }
@@ -514,6 +517,8 @@ fn call_tool(name: &str, a: &Value, agent: &Value) -> Result<Value, String> {
             let forever = choice == "forever";
             set_approval(agent["id"].as_str().unwrap_or(""), choice.as_i64(), forever, Some(mode));
             if mode == "control" { join_queue(agent["id"].as_str().unwrap_or("")); }
+            write_json("control.json", &json!({"active": true, "agent": agent["name"], "mode": mode, "since": iso(now_s())}));
+            #[cfg(target_os = "windows")] win::ensure_overlay();
             audit(name, &format!("dialog approved {choice} mode={mode}"), Some(agent));
             Ok(json!({"pending": false, "approved": true, "duration": choice, "mode": mode}))
         }
@@ -525,6 +530,8 @@ fn call_tool(name: &str, a: &Value, agent: &Value) -> Result<Value, String> {
                 if ![30,120,480].contains(&mins) { return Err("duration_minutes must be 30, 120 or 480 (or forever=true)".into()); }
                 set_approval(agent["id"].as_str().unwrap_or(""), Some(mins), false, Some(mode)); }
             if mode == "control" { join_queue(agent["id"].as_str().unwrap_or("")); }
+            write_json("control.json", &json!({"active": true, "agent": agent["name"], "mode": mode, "since": iso(now_s())}));
+            #[cfg(target_os = "windows")] win::ensure_overlay();
             audit(name, &format!("chat-approved mode={mode}"), Some(agent));
             Ok(json!({"approved": true, "forever": a["forever"] == true, "mode": mode}))
         }

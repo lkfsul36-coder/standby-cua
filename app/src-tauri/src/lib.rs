@@ -59,7 +59,7 @@ fn read_json(name: &str, def: Value) -> Value {
 }
 fn write_json(name: &str, v: &Value) {
     let _ = fs::create_dir_all(home());
-    let p = home().join(name); let tmp = p.with_extension("tmp");
+    let p = home().join(name); let tmp = p.with_extension(format!("tmp{}", std::process::id())); // unique tmp: GUI+server write same files, shared tmp raced the rename
     if fs::write(&tmp, serde_json::to_string_pretty(v).unwrap_or_default()).is_ok() { let _ = fs::rename(&tmp, &p); }
 }
 fn agents() -> Vec<Value> { read_json("agents.json", json!([])).as_array().cloned().unwrap_or_default() }

@@ -1,3 +1,8 @@
+## 0.3.17
+- Orange frame/cursor overlay persists for the whole approval: it re-asserts topmost+visible twice a second and fully repaints once a second (other topmost windows/focus changes used to bury it with no way back), and it no longer destroys itself on a transient state-file read failure (control.json is rewritten on every tool call; a read landing mid-rename made the frame vanish). It now goes away only after ~3s of explicitly inactive state (revoke/lock/approval expiry, checked against agents.json).
+- Overlay appears immediately on approval (dialog/chat) and any approved call including session_status polling re-asserts it, so switching to Control shows the frame without waiting for a tool call.
+- State-file writes use per-process temp names (GUI and server write the same files; a shared temp name raced the rename).
+
 ## 0.3.16
 - One-click in-app update: Update now downloads the native installer inside the app with a progress bar, installs it directly (silent), and the app closes and reopens itself on the new version. No browser, no manual download/run. Only our own GitHub release native setup.exe is fetched/executed; download is size/MZ verified and audited; errors show in the banner with Retry.
 

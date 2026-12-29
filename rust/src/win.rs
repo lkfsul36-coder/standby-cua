@@ -623,8 +623,15 @@ pub fn ensure_overlay() {
     std::thread::spawn(|| { overlay_loop(); OVERLAY_RUNNING.store(false, Ordering::SeqCst); });
 }
 fn read_home_json(name: &str) -> Value {
+    read_home_json_opt(name).unwrap_or(json!({}))
+}
+/// None = file missing/unreadable/mid-rename (transient), NOT "inactive".
+/// The overlay must never destroy itself on a transient read failure:
+/// control.json is rewritten on every tool call, so a read landing in the
+/// rename window used to make the orange frame vanish mid-session.
+fn read_home_json_opt(name: &str) -> Option<Value> {
     std::fs::read_to_string(crate::home().join(name)).ok()
-        .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(json!({}))
+        .and_then(|s| serde_json::from_str(&s).ok())
 }
 fn overlay_loop() {
     dpi();
@@ -660,15 +667,42 @@ extern "system" fn overlay_proc(hwnd: H, message: u32, w: usize, l: isize) -> is
                 static LAST: [AtomicI64; 2] = [AtomicI64::new(-9999), AtomicI64::new(-9999)];
                 static STATE_HASH: AtomicU64 = AtomicU64::new(0);
                 let tick = TICK.fetch_add(1, Ordering::Relaxed);
-                if tick % 15 == 0 {
-                    let guide = read_home_json("guide.json");
-                    let prog = read_home_json("guide-progress.json");
-                    let control = read_home_json("control.json");
-                    let guide_active = guide["id"].is_string() && prog["status"] == "showing";
-                    let control_active = control["active"] == true;
-                    if !guide_active && !control_active { DestroyWindow(hwnd); return 0; }
-                    let h = format!("{guide}{prog}{control}").bytes().fold(1469598103934665603u64, |a, b| (a ^ b as u64).wrapping_mul(1099511628211));
-                    if STATE_HASH.swap(h, Ordering::Relaxed) != h { InvalidateRect(hwnd, std::ptr::null(), 1); }
+                if tick % 15 == 0 { // ~2x/s: persist topmost/visible, check state
+                    static INACTIVE: AtomicU64 = AtomicU64::new(0);
+                    // Re-assert topmost + visible every check: other topmost
+                    // windows, focus changes, Win+D etc. used to bury/hide the
+                    // frame and nothing ever brought it back.
+                    if IsWindowVisible(hwnd) == 0 { ShowWindow(hwnd, 8); } // SW_SHOWNOACTIVATE
+                    SetWindowPos(hwnd, -1isize as H, 0, 0, 0, 0,
+                        0x0001 | 0x0002 | 0x0010 | 0x0040); // NOSIZE|NOMOVE|NOACTIVATE|SHOWWINDOW, HWND_TOPMOST
+                    // Full repaint 1x/s so frame/pill can never stay erased
+                    // by a partial-repaint/clip glitch.
+                    if tick % 30 == 0 { InvalidateRect(hwnd, std::ptr::null(), 0); }
+                    let guide = read_home_json_opt("guide.json");
+                    let prog = read_home_json_opt("guide-progress.json");
+                    let control = read_home_json_opt("control.json");
+                    let guide_active = guide.as_ref().map(|g| g["id"].is_string()).unwrap_or(false)
+                        && prog.as_ref().map(|p| p["status"] == "showing").unwrap_or(false);
+                    let control_active = control.as_ref().map(|c| c["active"] == true).unwrap_or(false);
+                    // Explicitly inactive = a state file was read successfully
+                    // and says so. Missing/corrupt (mid-rename) = unknown, keep
+                    // showing. Destroy only after ~3s of explicit inactivity
+                    // (revoke/lock/expiry), never on one bad read.
+                    // Approval expiry: control.json stays active=true after the
+                    // 2h approval lapses if no tool is called; agents.json is
+                    // the truth. No approved agent + no guide = frame goes.
+                    let agents = read_home_json_opt("agents.json");
+                    let any_approved = agents.as_ref().and_then(|a| a.as_array())
+                        .map(|list| list.iter().any(|a| crate::approved(a)));
+                    let expired = any_approved == Some(false) && !guide_active;
+                    let explicit_inactive = expired || (!guide_active && !control_active
+                        && (control.is_some() || (guide.is_some() && prog.is_some())));
+                    if (guide_active || control_active) && !expired { INACTIVE.store(0, Ordering::Relaxed); }
+                    else if explicit_inactive && INACTIVE.fetch_add(1, Ordering::Relaxed) + 1 >= 6 {
+                        DestroyWindow(hwnd); return 0;
+                    }
+                    let h = format!("{:?}{:?}{:?}", guide, prog, control).bytes().fold(1469598103934665603u64, |a, b| (a ^ b as u64).wrapping_mul(1099511628211));
+                    if STATE_HASH.swap(h, Ordering::Relaxed) != h { InvalidateRect(hwnd, std::ptr::null(), 0); }
                 }
                 let (cx, cy) = cursor();
                 let (lx, ly) = (LAST[0].load(Ordering::Relaxed), LAST[1].load(Ordering::Relaxed));
