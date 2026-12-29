@@ -4,11 +4,11 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Switch } from '@/components/ui/switch'
-import { ShieldCheck, Lock, Unlock, Eye, MousePointer2, Plus, Trash2, Pencil, Copy, Check, Globe, Zap, Link2, Settings2, Users, Sparkles, X, Timer, ChevronRight } from 'lucide-react'
+import { ShieldCheck, Lock, Download, RefreshCw, Unlock, Eye, MousePointer2, Plus, Trash2, Pencil, Copy, Check, Globe, Zap, Link2, Settings2, Users, Sparkles, X, Timer, ChevronRight } from 'lucide-react'
 
 type Agent={id:string;name:string;mode:string;approved:boolean;approvalMode:string;approvedUntil:string|null}
-type State={version:string;agents:Agent[];controller:string|null;tunnel:{mode:string;url:string|null;stable:boolean};tunnelChoice:string|null;firstRunDone:boolean;reduceAnimations:boolean;pending:{agentId:string;agentName:string;purpose:string;requested:string}|null;queue:string[]}
-const demo:State={version:'0.3.4',agents:[{id:'1',name:'Muse',mode:'guide',approved:false,approvalMode:'none',approvedUntil:null}],controller:null,tunnel:{mode:'none',url:null,stable:false},tunnelChoice:null,firstRunDone:false,reduceAnimations:false,pending:null,queue:[]}
+type State={version:string;agents:Agent[];controller:string|null;tunnel:{mode:string;url:string|null;stable:boolean};tunnelChoice:string|null;firstRunDone:boolean;reduceAnimations:boolean;pending:{agentId:string;agentName:string;purpose:string;requested:string}|null;queue:string[];autoCheckUpdates:boolean}
+const demo:State={version:'0.3.5',agents:[{id:'1',name:'Muse',mode:'guide',approved:false,approvalMode:'none',approvedUntil:null}],controller:null,tunnel:{mode:'none',url:null,stable:false},tunnelChoice:null,firstRunDone:false,reduceAnimations:false,pending:null,queue:[],autoCheckUpdates:true}
 // Tauri v2 injects __TAURI_INTERNALS__ into the desktop webview; a plain
 // browser preview has neither that nor isTauri(). Only the preview is
 // read-only — inside the desktop app, surface the real backend error
@@ -24,6 +24,7 @@ export default function App(){
   const [s,setS]=useState<State>(demo); const [live,setLive]=useState(false)
   const [tab,setTab]=useState<'home'|'guide'|'agents'|'tunnel'|'settings'>('home')
   const [code,setCode]=useState(''); const [copied,setCopied]=useState('')
+  const [update,setUpdate]=useState<{version:string;url:string;page:string}|null>(null); const [updMsg,setUpdMsg]=useState(''); const updChecked=useRef(false)
   const [token,setToken]=useState(''); const [hostname,setHostname]=useState(''); const guided=useRef(false); const [msg,setMsg]=useState(''); const [toast,setToast]=useState(''); const [gen,setGen]=useState(false)
   const refresh=useCallback(async()=>{ try{ const st=await cmd<State>('get_state'); setS(st); setLive(true); return st }catch{ setLive(false); return null } },[])
   useEffect(()=>{ refresh(); const t=setInterval(refresh,2000); return ()=>clearInterval(t) },[refresh])
@@ -72,6 +73,30 @@ export default function App(){
   }
   const copyMcpConfig=async()=>{ const url=await ensureTunnelUrl(); if(!url) return; await copyText(JSON.stringify({mcpServers:{'standby-cua':{url:url+'/mcp',headers:{'X-CUA-Token':'<token returned by POST /pair>'}}}},null,2),'MCP config') }
   const copyMcpUrl=async()=>{ const url=await ensureTunnelUrl(); if(!url) return; await copyText(url+'/mcp','MCP URL') }
+
+  // Auto check update on startup (GitHub releases). Q20: notify in GUI,
+  // one click opens the installer download — never silent install.
+  const checkUpdate=useCallback(async(manual=false)=>{
+    if(manual) setUpdMsg('Checking…')
+    try{
+      const r=await fetch('https://api.github.com/repos/lkfsul36-coder/standby-cua/releases/latest',{headers:{Accept:'application/vnd.github+json'}})
+      if(!r.ok) throw new Error('GitHub '+r.status)
+      const j=await r.json(); const latest=String(j.tag_name||'').replace(/^v/,'')
+      const cur=s.version; const parts=(v:string)=>v.split('.').map(n=>parseInt(n)||0)
+      const [a,b]=[parts(latest),parts(cur)]; let newer=false
+      for(let i=0;i<3;i++){ if((a[i]||0)>(b[i]||0)){newer=true;break} if((a[i]||0)<(b[i]||0)) break }
+      if(newer){
+        const assets=(j.assets||[]) as {name:string;browser_download_url:string}[]
+        const pick=assets.find(x=>/_x64-setup\.exe$/.test(x.name))||assets.find(x=>/setup\.exe$/.test(x.name))||assets.find(x=>/\.msi$/.test(x.name))
+        setUpdate({version:latest,url:pick?.browser_download_url||j.html_url,page:j.html_url})
+        setUpdMsg('Update v'+latest+' available')
+      } else { setUpdate(null); setUpdMsg('Up to date (v'+cur+')') }
+    }catch(e){ if(manual) setUpdMsg('Update check failed: '+(e instanceof Error?e.message:String(e))) }
+  },[s.version])
+  useEffect(()=>{ if(live&&s.autoCheckUpdates&&!updChecked.current){ updChecked.current=true; checkUpdate() } },[live,s.autoCheckUpdates,checkUpdate])
+  const openUpdate=async()=>{ if(!update) return
+    try{ await cmd('open_update',{url:update.url}); showToast('Opening installer download — run it to update') }
+    catch{ window.open(update.url,'_blank') } }
   const controlling=s.agents.find(a=>a.id===s.controller)
   const approved=s.agents.filter(a=>a.approved)
   return <div className={`min-h-screen ${s.reduceAnimations?'no-anim':''}`}>
@@ -84,6 +109,12 @@ export default function App(){
     </header>
 
     <main className="mx-auto max-w-3xl px-6 pb-28 pt-8 space-y-5">
+      {update&&<Card className="border-orange-500/60"><CardContent className="flex flex-wrap items-center justify-between gap-3">
+        <div><div className="font-bold">Update available: v{update.version}</div>
+        <p className="text-xs text-zinc-500 mt-1">You are on v{s.version}. One click downloads the installer — nothing installs silently.</p></div>
+        <div className="flex gap-2"><Button onClick={openUpdate}><Download size={16}/> Download &amp; install</Button>
+        <Button variant="ghost" onClick={()=>setUpdate(null)}>Later</Button></div>
+      </CardContent></Card>}
       {tab==='home'&&<>
         <section className="text-center py-6 slideup">
           <div className={`mx-auto grid h-28 w-28 place-items-center rounded-full border ${controlling?'border-orange-500/60 bg-orange-500/10 pulse-ring':'border-zinc-800 bg-zinc-900'}`}>
@@ -197,6 +228,10 @@ export default function App(){
         <Card><CardContent className="space-y-5">
           <div className="flex items-center justify-between gap-4"><div><div className="font-semibold">Reduce animations</div><p className="text-xs text-zinc-500 mt-1">Calmer popups and transitions.</p></div>
             <Switch checked={s.reduceAnimations} onCheckedChange={v=>{setS({...s,reduceAnimations:v});act(()=>cmd('set_reduce_animations',{on:v}))}}/></div>
+          <div className="flex items-center justify-between gap-4"><div><div className="font-semibold">Auto check for updates</div><p className="text-xs text-zinc-500 mt-1">On startup, check GitHub releases and notify here. Never installs silently.</p></div>
+            <Switch checked={s.autoCheckUpdates} onCheckedChange={v=>{setS({...s,autoCheckUpdates:v});act(()=>cmd('set_auto_check_updates',{on:v}))}}/></div>
+          <div className="flex items-center justify-between gap-4"><div><div className="font-semibold">Updates</div><p className="text-xs text-zinc-500 mt-1">{updMsg||('Current version v'+s.version)}</p></div>
+            {update?<Button size="sm" onClick={openUpdate}><Download size={14}/> v{update.version}</Button>:<Button size="sm" variant="secondary" onClick={()=>checkUpdate(true)}><RefreshCw size={14}/> Check now</Button>}</div>
           <div className="flex items-center justify-between gap-4"><div><div className="font-semibold">Audit log</div><p className="text-xs text-zinc-500 mt-1">Text actions only, kept 30 days.</p></div>
             <Button size="sm" variant="secondary" onClick={()=>act(()=>cmd('open_audit_log'))}>Open</Button></div>
           <div className="flex items-center justify-between gap-4"><div><div className="font-semibold">Lock everything</div><p className="text-xs text-zinc-500 mt-1">Revoke all approvals immediately.</p></div>

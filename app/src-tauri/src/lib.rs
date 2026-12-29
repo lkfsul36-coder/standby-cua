@@ -112,6 +112,7 @@ fn get_state() -> Value {
         "reduceAnimations": read_json("config.json", json!({}))["reduceAnimations"] == true,
         "tunnelChoice": read_json("config.json", json!({}))["tunnelChoice"],
         "firstRunDone": read_json("config.json", json!({}))["firstRunDone"] == true,
+        "autoCheckUpdates": read_json("config.json", json!({}))["autoCheckUpdates"] != false,
         "pending": if pending.is_null() || pending["agentId"].is_null() { Value::Null } else { pending },
     })
 }
@@ -235,6 +236,28 @@ fn save_named_tunnel(token: String, hostname: String) -> Result<(), String> {
     Ok(())
 }
 #[tauri::command]
+fn set_auto_check_updates(on: bool) {
+    let mut cfg = read_json("config.json", json!({})); cfg["autoCheckUpdates"] = json!(on);
+    write_json("config.json", &cfg);
+}
+#[tauri::command]
+fn open_update(url: String) -> Result<(), String> {
+    // Only ever open our own GitHub release pages/assets (Q20: prompt in
+    // GUI, user clicks to download/install; never silent install).
+    let ok = url.starts_with("https://github.com/lkfsul36-coder/standby-cua/releases/")
+        && !url.contains(char::is_whitespace);
+    if !ok { return Err("update URL not allowed".into()); }
+    #[cfg(target_os = "windows")]
+    { let mut c = std::process::Command::new("cmd"); c.args(["/C", "start", "", &url]); hide_console(&mut c);
+      c.spawn().map_err(|e| e.to_string())?; }
+    #[cfg(target_os = "macos")]
+    { std::process::Command::new("open").arg(&url).spawn().map_err(|e| e.to_string())?; }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    { std::process::Command::new("xdg-open").arg(&url).spawn().map_err(|e| e.to_string())?; }
+    audit("update", &format!("opened {url}"));
+    Ok(())
+}
+#[tauri::command]
 fn open_audit_log() {
     let p = home().join("cua-audit.log");
     #[cfg(target_os = "windows")] { let _ = std::process::Command::new("notepad").arg(&p).spawn(); }
@@ -280,7 +303,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_state, pair_code, decide_approval, lock_all, revoke_agent,
             remove_agent, rename_agent, set_mode, set_reduce_animations,
-            set_tunnel_choice, start_quick_tunnel, save_named_tunnel, open_audit_log
+            set_tunnel_choice, start_quick_tunnel, save_named_tunnel, open_audit_log,
+            set_auto_check_updates, open_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running standby-cua GUI");

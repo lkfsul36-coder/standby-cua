@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.5
+
+- Auto check for updates on startup (GitHub releases): GUI banner notifies when a newer version exists, one click opens the installer download. No silent install (Q20). Settings: auto-check toggle (default on) + Check now.
+
 ## 0.3.4
 
 - Fix Tauri detection: desktop app actions no longer misreport backend errors as "browser preview is read-only". Uses isTauri()/__TAURI_INTERNALS__; only a real browser preview is read-only, desktop errors show the real cause.
