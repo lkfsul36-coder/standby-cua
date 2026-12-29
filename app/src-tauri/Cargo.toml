@@ -1,0 +1,16 @@
+[package]
+name="standby-cua-app"
+version="0.3.0"
+edition="2021"
+license="MIT"
+description="standby-cua desktop GUI (Tauri v2 + React + shadcn/ui)"
+[lib]
+name="standby_cua_app_lib"
+crate-type=["staticlib","cdylib","rlib"]
+[build-dependencies]
+tauri-build={version="2",features=[]}
+[dependencies]
+tauri={version="2",features=["tray-icon"]}
+serde={version="1",features=["derive"]}
+serde_json="1"
+sha2="0.10"

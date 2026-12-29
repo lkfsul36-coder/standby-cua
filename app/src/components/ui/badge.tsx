@@ -1,0 +1,1 @@
+export const Badge=({children,tone='zinc'}:{children:React.ReactNode,tone?:string})=><span className={`rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide ${tone==='orange'?'bg-orange-500/15 text-orange-400':tone==='green'?'bg-emerald-500/15 text-emerald-400':tone==='blue'?'bg-sky-500/15 text-sky-400':'bg-zinc-800 text-zinc-400'}`}>{children}</span>
