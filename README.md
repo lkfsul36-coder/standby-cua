@@ -57,6 +57,7 @@ runs until you approve. Highlights:
 - **Standby / autostart:** logon standby on Windows, Linux and macOS, locked by default
 - **Owner approval per session:** popup/dialog (default No) or chat, 30m/2h/8h/forever
 - **Install:** no admin needed on any platform; native Tauri/Rust app on Windows (no PowerShell), Python 3 stdlib on Linux/macOS
+- **Updates:** one click in the app downloads the native `standby-cua_<version>_x64-setup.exe`, installs it silently, and the app reopens itself on the new version (GUI, tray and tunnel resume automatically)
 - **Protocol:** MCP over HTTP, any MCP agent, outbound tunnel friendly (no public IP)
 - **Guide mode:** AI points, you click — orange frame + orange AI cursor, step card with why/Help/Do-this-step, same session as full control
 

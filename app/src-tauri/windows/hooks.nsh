@@ -16,10 +16,15 @@ Var StandbyDeleteSettings
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "standby-cua"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "standby-cua-tunnel"
   ; Kill native sidecar + any legacy script/watchdog/tunnel process whose
-  ; command line or exe path is inside the standby-cua folder. Excludes
-  ; this PowerShell and its parent (the installer/uninstaller itself).
+  ; command line or exe path is inside the standby-cua folder.
+  ; Excludes this PowerShell, its whole ancestor chain (installer and
+  ; the cmd that launched a silent in-app update), the update installer
+  ; itself and the detached relaunch helper (scu-relaunch): the old
+  ; version of this macro matched ANY command line containing
+  ; "standby-cua", so it killed the update launcher/helper too and the
+  ; app never reopened after a silent update (Ethan 2026-12-31).
   ; Run twice: watchdogs respawn children while dying.
-  nsExec::ExecToLog 'powershell -NoProfile -ExecutionPolicy RemoteSigned -Command "$$me=$$PID; $$parent=(Get-CimInstance Win32_Process -Filter \"ProcessId=$$me\").ParentProcessId; 1..2 | ForEach-Object { Get-CimInstance Win32_Process | Where-Object { $$_.ProcessId -ne $$me -and $$_.ProcessId -ne $$parent -and ($$_.CommandLine -match ''standby-cua|cua-server|gui-cua|tray-cua|overlay-cua|launch-hidden|approve-.*-popup'' -or $$_.ExecutablePath -like ''*standby-cua*'') } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep -Milliseconds 700 }"'
+  nsExec::ExecToLog 'powershell -NoProfile -ExecutionPolicy RemoteSigned -Command "$$me=$$PID; $$all=Get-CimInstance Win32_Process; $$keep=@($$me); $$cur=$$me; 1..8 | ForEach-Object { $$p=($$all | Where-Object { $$_.ProcessId -eq $$cur } | Select-Object -First 1).ParentProcessId; if ($$p) { $$keep+=$$p; $$cur=$$p } }; 1..2 | ForEach-Object { Get-CimInstance Win32_Process | Where-Object { $$keep -notcontains $$_.ProcessId -and $$_.CommandLine -notmatch ''-setup\.exe|scu-relaunch|standby-cua-update'' -and ($$_.CommandLine -match ''standby-cua|cua-server|gui-cua|tray-cua|overlay-cua|launch-hidden|approve-.*-popup'' -or $$_.ExecutablePath -like ''*standby-cua*'') } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep -Milliseconds 700 }"'
   nsExec::ExecToLog 'taskkill /F /IM standby-cua-server.exe'
   Sleep 500
 !macroend
@@ -63,8 +68,30 @@ Var StandbyDeleteSettings
   ; In-app one-click update installs silently (/S) after the app exits:
   ; relaunch the new version automatically. Interactive installs keep
   ; the normal finish-page launch choice.
+  ;
+  ; Root cause of "update can't reopen itself" (Ethan 2026-12-31): this
+  ; hook used to Exec "$INSTDIR\standby-cua.exe", but the installed GUI
+  ; binary is NOT standby-cua.exe. tauri.conf.json sets no
+  ; mainBinaryName, so Tauri installs the Cargo binary name
+  ; (standby-cua-app.exe); standby-cua.exe is the Rust server sidecar's
+  ; build name and never exists in $INSTDIR, so Exec failed silently.
+  ; Always use ${MAINBINARYNAME} (defined by the Tauri NSIS template,
+  ; expanded here at the insertmacro site) and RunAsUser like the
+  ; template's own finish-page//R relaunch, so the app restarts as the
+  ; logged-in user even if the installer was elevated.
+  ;
+  ; Newer app versions pass "/S /R": Tauri's template then relaunches
+  ; in .onInstSuccess itself, so skip here to avoid two GUI copies
+  ; (there is no single-instance guard). Older versions pass only /S,
+  ; and this hook is what reopens them on the new version.
   ${If} ${Silent}
-    Exec '"$INSTDIR\standby-cua.exe"'
+    ${GetOptions} $CMDLINE "/R" $R9
+    ${If} ${Errors}
+      ClearErrors
+      ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+        nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" ""
+      ${EndIf}
+    ${EndIf}
   ${EndIf}
 !macroend
 

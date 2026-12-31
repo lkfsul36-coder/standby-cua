@@ -435,6 +435,129 @@ fn set_telegram(bot_token: String, chat_id: String) -> Result<(), String> {
 fn set_update_status(status: &str, progress: Option<u64>, message: &str, version: &str) {
     write_json("update.json", &json!({"status":status,"progress":progress,"message":message,"version":version}));
 }
+// Detached, hidden relaunch watchdog for silent updates. Waits for the
+// setup.exe to appear and finish, then starts the GUI again if (and
+// only if) it is not already running, retrying for a few minutes.
+// No console window: CREATE_NO_WINDOW + -WindowStyle Hidden, and the
+// GUI itself is a windows-subsystem binary. Logs to
+// <home>/update-relaunch.log so a failed reopen is diagnosable.
+#[cfg(target_os = "windows")]
+fn spawn_relaunch_helper(setup_file: &std::path::Path) {
+    let exe = std::env::current_exe().unwrap_or_default();
+    let setup_name = setup_file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let log = home().join("update-relaunch.log");
+    let q = |p: &std::path::Path| p.display().to_string().replace('\'', "''");
+    let script = format!(r#"$ErrorActionPreference='SilentlyContinue'
+$exe='{exe}'; $setupName='{setup}'; $log='{log}'
+function Log($m){{ Add-Content -LiteralPath $log -Value "$(Get-Date -Format o) $m" }}
+Log 'relaunch helper started; waiting for installer to finish'
+$start=Get-Date; $seen=$false
+while(((Get-Date)-$start).TotalMinutes -lt 10){{
+  $setup=@(Get-CimInstance Win32_Process | Where-Object {{ $_.Name -eq $setupName }})
+  if($setup.Count -gt 0){{ $seen=$true }}
+  elseif($seen){{ break }}
+  elseif(((Get-Date)-$start).TotalSeconds -gt 90){{ Log 'installer never appeared; checking app anyway'; break }}
+  Start-Sleep -Seconds 2
+}}
+Start-Sleep -Seconds 3
+for($i=1; $i -le 5; $i++){{
+  $running=@(Get-CimInstance Win32_Process | Where-Object {{ $_.ExecutablePath -eq $exe }})
+  if($running.Count -gt 0){{ Log "app already running (pid $($running[0].ProcessId)); done"; exit 0 }}
+  if(Test-Path -LiteralPath $exe){{ Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe); Log "relaunched app (attempt $i)" }}
+  else{{ Log "exe not found yet: $exe" }}
+  Start-Sleep -Seconds 8
+}}
+Log 'relaunch helper giving up after retries'
+"#, exe = q(&exe), setup = setup_name.replace('\'', "''"), log = q(&log));
+    let script_path = std::env::temp_dir().join("scu-relaunch.ps1");
+    if fs::write(&script_path, script).is_err() { return; }
+    let mut cmd = std::process::Command::new("powershell.exe");
+    cmd.args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
+              "-ExecutionPolicy", "Bypass", "-File"])
+        .arg(&script_path)
+        .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP: hidden and
+        // independent of this process, which is about to exit.
+        cmd.creation_flags(0x0800_0000 | 0x0000_0200);
+    }
+    match cmd.spawn() {
+        Ok(_) => audit("update", "relaunch helper spawned"),
+        Err(e) => audit("update", &format!("relaunch helper failed to spawn: {e}")),
+    }
+}
+#[cfg(not(target_os = "windows"))]
+fn spawn_relaunch_helper(_setup_file: &std::path::Path) {}
+
+// Is OUR cloudflared already running (e.g. orphaned by a GUI quit, so
+// the tunnel never actually went down)? Match by our local port, our
+// named-tunnel token (read inside PowerShell, never put on a command
+// line here), or an exe path inside our data dir. Other apps'
+// cloudflared processes must not block resuming ours.
+fn our_cloudflared_running() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        let home_q = home().display().to_string().replace('\'', "''");
+        let script = format!(
+            "$tok=''; if(Test-Path -LiteralPath '{home_q}\\token.txt'){{ $tok=(Get-Content -Raw -LiteralPath '{home_q}\\token.txt').Trim() }}; \
+             $n=@(Get-CimInstance Win32_Process -Filter \"Name='cloudflared.exe'\" | Where-Object {{ \
+               $_.CommandLine -match '127\\.0\\.0\\.1:18766' -or ($tok -and $_.CommandLine.Contains($tok)) \
+               -or $_.ExecutablePath -like '{home_q}\\*' }}).Count; Write-Output $n");
+        let mut cmd = std::process::Command::new("powershell.exe");
+        cmd.args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &script])
+            .stderr(std::process::Stdio::null());
+        hide_console(&mut cmd);
+        cmd.output().map(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<u64>().unwrap_or(0) > 0)
+            .unwrap_or(false)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        std::process::Command::new("pgrep").args(["-f", "cloudflared.*18766"])
+            .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
+            .status().map(|s| s.success()).unwrap_or(false)
+    }
+}
+
+// After a silent update the installer kills the GUI, sidecar and
+// cloudflared; reopening the GUI alone left the tunnel offline
+// (Cloudflare 1033). On startup: clear any stale update status (it
+// otherwise wedges the Update button on "Installing…" forever) and,
+// if the tunnel was connected/starting when we last ran and our
+// cloudflared is not still running, resume the same tunnel mode.
+// Quick tunnels get a fresh trycloudflare URL (the old one died with
+// the old cloudflared); named tunnels reconnect on the same hostname.
+fn resume_after_restart() {
+    let u = read_json("update.json", json!({}));
+    if matches!(u["status"].as_str(), Some("downloading") | Some("installing")) {
+        set_update_status("idle", None,
+            &format!("Updated to v{} ✓", env!("CARGO_PKG_VERSION")),
+            u["version"].as_str().unwrap_or(""));
+        audit("update", &format!("startup after update; now v{}", env!("CARGO_PKG_VERSION")));
+    }
+    let t = read_json("tunnel.json", json!({}));
+    let status = t["status"].as_str().unwrap_or("");
+    let mode = t["mode"].as_str().unwrap_or("").to_string();
+    if !matches!(status, "connected" | "starting" | "downloading") { return; }
+    if !matches!(mode.as_str(), "quick" | "named") { return; }
+    if our_cloudflared_running() {
+        audit("tunnel", "startup: our cloudflared already running, not resuming a second one");
+        return;
+    }
+    audit("tunnel", &format!("startup: resuming {mode} tunnel (was {status} before restart/update)"));
+    if mode == "quick" {
+        tauri::async_runtime::spawn(async { let _ = start_quick_tunnel().await; });
+    } else {
+        let token = fs::read_to_string(home().join("token.txt")).unwrap_or_default();
+        let host = t["url"].as_str().unwrap_or("").to_string();
+        if token.trim().is_empty() || host.is_empty() {
+            set_tunnel("named", t["url"].as_str(), "error",
+                "Tunnel was on before the restart but the saved token/hostname is missing. Start it again from the Tunnel page.", None);
+            return;
+        }
+        tauri::async_runtime::spawn(async move { let _ = save_named_tunnel(token, host).await; });
+    }
+}
 #[tauri::command]
 async fn install_update(app: tauri::AppHandle, url: String, version: String) -> Result<(), String> {
     // One click in-app update (Ethan 2026-12-29): download the native
@@ -498,14 +621,29 @@ async fn install_update(app: tauri::AppHandle, url: String, version: String) -> 
         };
         set_update_status("installing", Some(100),
             &format!("Installing v{version}… standby-cua will close and reopen itself."), &version);
-        // Detached silent install after this app exits so files unlock;
-        // NSIS POSTINSTALL relaunches the app when silent (hooks.nsh).
+        // Relaunch insurance (Ethan 2026-12-31: "The update can't
+        // reopen its self", tunnel stayed offline/1033). Three layers:
+        // 1) "/S /R": Tauri's NSIS template relaunches the app in
+        //    .onInstSuccess via RunAsUser when /R is present in silent
+        //    mode. We used to pass only /S and rely on our POSTINSTALL
+        //    hook, which Exec'd a non-existent standby-cua.exe (the
+        //    installed GUI is standby-cua-app.exe), so nothing reopened.
+        // 2) The fixed POSTINSTALL hook (hooks.nsh) relaunches when /R
+        //    is absent (updates started by older app versions).
+        // 3) This detached hidden helper waits for the installer to
+        //    finish and relaunches the GUI if it is not running, in
+        //    case the installer-side relaunch fails for any reason.
+        //    Its script name/command line deliberately contains no
+        //    "standby-cua" so the installer's PREINSTALL process kill
+        //    cannot match it (hooks.nsh also excludes scu-relaunch).
+        spawn_relaunch_helper(&file);
+        // Detached silent install after this app exits so files unlock.
         let mut cmd = std::process::Command::new("cmd");
-        cmd.arg("/C").arg(format!("timeout /t 2 /nobreak >nul & \"{}\" /S", file.display()))
+        cmd.arg("/C").arg(format!("timeout /t 2 /nobreak >nul & \"{}\" /S /R", file.display()))
             .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
         hide_console(&mut cmd);
         cmd.spawn().map_err(|e| { set_update_status("error", None, &e.to_string(), &version); e.to_string() })?;
-        audit("update", &format!("installing v{version} silently, app exiting to update"));
+        audit("update", &format!("installing v{version} silently (/S /R + relaunch helper), app exiting to update"));
         std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_millis(800)); app.exit(0); });
         Ok(())
     }
@@ -737,6 +875,9 @@ pub fn run() {
                 })
                 .build(app)?;
             spawn_status_watcher(app.handle().clone());
+            // Clear stale update status + resume a tunnel that was on
+            // before an update/restart (off-thread: process check).
+            std::thread::spawn(resume_after_restart);
             Ok(())
         })
         .on_window_event(|window, event| {
